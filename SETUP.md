@@ -167,6 +167,10 @@ LLM_MODEL=anthropic--claude-4.5-haiku
 LLM_PROVIDER=anthropic
 ```
 
+> **Important — set `LLM_MODEL` exactly as shown above.** The template file may show
+> a different model name (`claude-3-5-sonnet-20241022`). Replace it with
+> `anthropic--claude-4.5-haiku` — that is the correct model for this project.
+
 > **Important — `LLM_URL` must be the COMPLETE endpoint, including the path.**
 > The backend sends requests to exactly this URL and does not add anything to it.
 > For an Anthropic-format proxy the URL ends in `/anthropic/v1/messages`, for example:
