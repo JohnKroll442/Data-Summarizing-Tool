@@ -36,10 +36,14 @@ These are measurement issues, not performance problems. The trace agent VERIFIES
 them by showing the raw numbers — confirming the impossibility.
 
 ### negative_phase
-- **detection rule**: An exclusive phase (render − network OR network − backend) is negative even at its MAX across all widgets in the action.
-- **what_to_show**: Raw phase numbers for each widget: render, network, backend, and the computed exclusive values. Highlight which subtraction went negative.
-- **verification**: Show the math explicitly:
-  - "render (X ms) − network (Y ms) = Z ms (NEGATIVE — inner phase outran container)"
+- **detection rule**: An exclusive phase (the stored `render` = `render − network`,
+  or `network` = `network − backend`) is negative even at its MAX across all
+  widgets in the action.
+- **what_to_show**: Raw phase numbers for each widget: render, network, backend.
+  Highlight which stored phase value is negative.
+- **verification**: The stored value is ALREADY the exclusive result — report the
+  offending field directly; do NOT subtract again to "find" it:
+  - "render = -Z ms (NEGATIVE — inner phase outran its container)"
   - This confirms the phase nesting (render ⊇ network ⊇ backend) is violated.
 
 ### offset_overrun
@@ -63,12 +67,20 @@ them by showing the raw numbers — confirming the impossibility.
 When investigating any flagged action, the phase breakdown per widget follows
 the nesting model: render ⊇ network ⊇ backend.
 
-- **Exclusive render** = render − network (pure client-side rendering)
-- **Exclusive network** = network − backend (pure transport / TTFB wait)
-- **Backend** = as-is (innermost server processing time)
-- **Total** = exclusive render + exclusive network + backend
-- **Offset** = pre-render wait (gap between action start and widget receiving data)
+The `render`, `network`, and `backend` values in the widget rows are **ALREADY
+EXCLUSIVE** per-phase durations — the aggregation computed `render − network` and
+`network − backend` before the data reached you. Use them VERBATIM. Do **NOT**
+subtract anything again: re-deriving `render − network` double-subtracts and
+reports the wrong dominant phase.
+
+- **render**  = exclusive client-side rendering time (already `render − network`)
+- **network** = exclusive transport / TTFB wait (already `network − backend`)
+- **backend** = innermost server processing time (as-is)
+- **total**   = render + network + backend (the three exclusive slices)
+- **offset**  = pre-render wait (gap between action start and widget receiving data)
 
 A widget's "% of action" = total / action_duration_ms × 100.
 The bottleneck widget = the widget with the highest total.
-The dominant phase = the largest exclusive slice within the bottleneck widget.
+The dominant phase = whichever of `render` / `network` / `backend` is largest for
+the bottleneck widget — they are already exclusive, so just take the max; never
+recompute it.

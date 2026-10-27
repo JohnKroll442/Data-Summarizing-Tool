@@ -2928,14 +2928,21 @@ _TRACE_TIMESTAMP_WIDGET_CAP = 150
 # timestamp-ordering questions are intercepted to CONVERSATIONAL before reaching
 # the trace builder, so this covers the OTHER open-ended timing/drill-down
 # questions that do route to WIDGET_TRACE.
-_WIDGET_TIMING_RE = re.compile(
+#
+# Split into two tiers. STRONG phrasings (timeline, waterfall, sequence, "in what
+# order", phase+timing combos) are unambiguously about a widget/phase trace and
+# match on their own. AMBIGUOUS timing words ("when did ...", "timing") also show
+# up in wall-clock questions that are NOT phase-waterfall questions — e.g. "when
+# did the most flagged actions occur?" is a time-of-day breakdown, not a trace —
+# so those only count when a phase/widget anchor is also present. Without the
+# anchor requirement, "when did ..." was force-routing every such question to the
+# per-widget phase waterfall.
+_WIDGET_TIMING_STRONG_RE = re.compile(
     r"\btimeline\b"
     r"|\bwaterfall\b"
     r"|\bsequenc\w*"
-    r"|\btimings?\b"
     r"|\bin\s+what\s+order\b|\bwhat\s+order\b|\border\s+of\b"
     r"|\bstep[\s-]?by[\s-]?step\b"
-    r"|\bwhen\s+(?:did|does|do|each|the|they|it)\b"
     r"|\b(?:start|end|finish)\w*\s+time\w*"
     r"|\btime\w*\s+(?:breakdown|line|window)\w*"
     r"|\btimestamp\w*"
@@ -2944,13 +2951,28 @@ _WIDGET_TIMING_RE = re.compile(
     r"(?:timeline|sequenc\w*|order|when|start\w*|end\w*|finish\w*)\b",
     re.IGNORECASE,
 )
+_WIDGET_TIMING_AMBIGUOUS_RE = re.compile(
+    r"\bwhen\s+(?:did|does|do|each|the|they|it)\b"
+    r"|\btimings?\b",
+    re.IGNORECASE,
+)
+# Phase/widget anchor required to promote an ambiguous timing word to WIDGET_TRACE.
+_TRACE_ANCHOR_RE = re.compile(
+    r"\b(?:phase|render\w*|network\w*|backend|frontend|widget\w*|ttfb)\b",
+    re.IGNORECASE,
+)
 
 
 def _detect_widget_timing_question(question: str) -> bool:
     """True when a WIDGET_TRACE question is about phase timing/sequence and
     therefore benefits from the raw phase start/end timestamps being kept in the
-    widget rows (subject to the widget-count cap)."""
-    return bool(_WIDGET_TIMING_RE.search(question or ""))
+    widget rows (subject to the widget-count cap). Ambiguous timing words
+    ("when did ...", "timing") require a phase/widget anchor so wall-clock
+    questions (e.g. "when did the actions occur?") don't misroute here."""
+    q = question or ""
+    if _WIDGET_TIMING_STRONG_RE.search(q):
+        return True
+    return bool(_WIDGET_TIMING_AMBIGUOUS_RE.search(q) and _TRACE_ANCHOR_RE.search(q))
 
 
 def _build_trace_input(question: str, payload: dict, dataset_id) -> dict:
