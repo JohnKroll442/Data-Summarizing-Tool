@@ -707,20 +707,29 @@ def _detect_timestamp_integrity_question(question: str) -> bool:
 
 # Phase-overlap / concurrency questions: "did render and network run in
 # parallel", "do the phases overlap", "are render and network concurrent",
-# "did they run sequentially". Answered from the payload's phase_overlap block
-# (computed frontend-side from the raw per-phase window columns) via the
-# CONVERSATIONAL path. Like the timestamp check, the LLM classifier mis-routes
-# these to DATA_EXPLORATION / network-bound analysis because they name phases.
-_PHASE_OVERLAP_RE = re.compile(
-    r"\b(?:ran?|run|running|execute\w*|happen\w*|load\w*)\s+(?:in\s+)?parallel\b"
-    r"|\bin\s+parallel\b"
+# "did render run sequentially after network". Answered from the payload's
+# phase_overlap block (computed frontend-side from the raw per-phase window
+# columns) via the CONVERSATIONAL path. Like the timestamp check, the LLM
+# classifier mis-routes these to DATA_EXPLORATION / network-bound analysis
+# because they name phases.
+#
+# A match requires BOTH a phase anchor (render/network/backend/frontend/phase)
+# AND a concurrency/overlap/sequential term. The concurrency vocabulary alone is
+# NOT enough: bare words like "concurrent" or "in parallel" also appear in
+# questions that have nothing to do with render/network phases — e.g. "how many
+# concurrent users were active?" — and without the phase anchor those were being
+# force-routed here and answered with a render/network-overlap canned reply.
+_PHASE_WORD_RE = re.compile(
+    r"\b(?:phase|render|network|backend|frontend)\w*",
+    re.IGNORECASE,
+)
+_CONCURRENCY_RE = re.compile(
+    r"\b(?:in\s+)?parallel\b"
     r"|\bconcurren\w+"
     r"|\bsimultaneous\w*"
     r"|\bat\s+the\s+same\s+time\b"
-    r"|\b(?:phase|render|network|backend|frontend)\w*\b[^.?!]*\boverlap\w*"
-    r"|\boverlap\w*[^.?!]*\b(?:phase|render|network|backend|frontend)\b"
-    r"|\b(?:render|network|backend|frontend|phase)\w*\b[^.?!]*\bsequential\w*"
-    r"|\bsequential\w*[^.?!]*\b(?:render|network|backend|frontend|phase)\b"
+    r"|\boverlap\w*"
+    r"|\bsequential\w*"
     r"|\bone\s+after\s+(?:the\s+)?(?:other|another)\b",
     re.IGNORECASE,
 )
@@ -729,8 +738,10 @@ _PHASE_OVERLAP_RE = re.compile(
 def _detect_phase_overlap_question(question: str) -> bool:
     """True when the question asks whether phases ran in parallel / overlapped /
     were sequential — answerable only from the payload's phase_overlap block via
-    the CONVERSATIONAL path."""
-    return bool(_PHASE_OVERLAP_RE.search(question or ""))
+    the CONVERSATIONAL path. Requires a phase anchor so generic concurrency
+    questions (e.g. "concurrent users") don't misroute here."""
+    q = question or ""
+    return bool(_PHASE_WORD_RE.search(q) and _CONCURRENCY_RE.search(q))
 
 
 
