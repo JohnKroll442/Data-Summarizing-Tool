@@ -3,10 +3,13 @@ import { useState } from 'react'
 import { Button, Select, Option } from '@ui5/webcomponents-react'
 import '@ui5/webcomponents-icons/dist/home.js'
 import '@ui5/webcomponents-icons/dist/action-settings.js'
+import '@ui5/webcomponents-icons/dist/discussion.js'
 import { useCsvData } from '../context/useCsvData'
+import { useAgentPanelData } from '../context/useAgentPanelData'
 import { HeaderSlotProvider } from '../context/HeaderSlot'
 import ActionViewSwitcher from '../components/ActionViewSwitcher'
 import ThresholdSettingsDialog from '../components/ThresholdSettingsDialog'
+import AgentChatPanel from '../components/AgentChatPanel'
 import './SummaryPage.css'
 
 // The four CSV views plus the roll-up Summary, in tab order. `key` matches
@@ -36,6 +39,12 @@ function SummaryPage() {
   // has the node re-runs the provider and the portals find their target.
   const [headerSlot, setHeaderSlot] = useState(null)
   const [thresholdDialogOpen, setThresholdDialogOpen] = useState(false)
+  // The "Ask AI" trigger lives in the tab bar (not a per-view FAB), so its
+  // open/close state and the chat panel itself are hosted here — available from
+  // every view. The panel's data is assembled from the shared CSV context via
+  // useAgentPanelData (called before the hasData guard to satisfy rules-of-hooks).
+  const [chatOpen, setChatOpen] = useState(false)
+  const panelData = useAgentPanelData()
 
   if (!hasData) {
     return <Navigate to="/" replace />
@@ -88,13 +97,24 @@ function SummaryPage() {
           </Button>
         }
         endContent={
-          <Button
-            icon="action-settings"
-            design="Transparent"
-            className="summary-settings-btn"
-            tooltip="Threshold settings"
-            onClick={() => setThresholdDialogOpen(true)}
-          />
+          <>
+            <Button
+              icon="discussion"
+              design="Emphasized"
+              className="summary-ai-btn"
+              tooltip="Ask AI about this dataset"
+              onClick={() => setChatOpen(true)}
+            >
+              Ask AI
+            </Button>
+            <Button
+              icon="action-settings"
+              design="Transparent"
+              className="summary-settings-btn"
+              tooltip="Threshold settings"
+              onClick={() => setThresholdDialogOpen(true)}
+            />
+          </>
         }
       />
 
@@ -110,6 +130,19 @@ function SummaryPage() {
           </HeaderSlotProvider>
         </div>
       </div>
+
+      {/* Global AI assistant — mounted once here so it opens from any view and
+          its chat history survives switching tabs. */}
+      <AgentChatPanel
+        buildPayload={panelData.buildPayload}
+        aggRows={panelData.aggRows}
+        rows={panelData.scopedRows}
+        headers={panelData.headers}
+        widgetRows={panelData.widgetRows}
+        fileName={panelData.fileName}
+        isOpen={chatOpen}
+        onClose={() => setChatOpen(false)}
+      />
     </div>
   )
 }
