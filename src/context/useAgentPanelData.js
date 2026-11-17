@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react'
 import { useCsvData } from './useCsvData'
-import { applySessionFilter, applySessionMultiFilter } from '../lib/drillDown'
 import { aggregateByAction } from '../lib/actionAggregate'
 import { aggregateBySession } from '../lib/sessionAggregate'
 import { aggregateByWidget } from '../lib/widgetAggregate'
@@ -17,54 +16,46 @@ import { buildAgentPayload, buildPerActionWidgetRows } from '../lib/buildAgentPa
  *
  * This lives outside the individual views so the "Ask AI" panel can be mounted
  * once at the SummaryPage level and opened from any tab (Raw / Session / Action
- * / Widget / Summary). It honours the session-level drill-down filters that live
- * in context (sessionFilter / sessionMultiFilter) but — unlike the old Action
- * View payload — it does NOT reflect that table's transient duration-bucket or
- * time-brush selections. The assistant is global now, so it answers over the
- * full scoped dataset regardless of which view is active.
+ * / Widget / Summary).
+ *
+ * The assistant is GLOBAL: it always describes the entire loaded dataset. It
+ * deliberately ignores transient session drill-down filters (sessionFilter /
+ * sessionMultiFilter) so every dimension — actions, anomalies, widgets, sessions,
+ * rankings — is computed over the same full row set. (An earlier version scoped
+ * action/anomaly data to the active drill-down while leaving widget/session data
+ * unscoped, which made different questions report different dataset totals.)
  *
  * Returns the exact prop set AgentChatPanel expects:
- *   { buildPayload, aggRows, scopedRows, headers, widgetRows, fileName }
+ *   { buildPayload, aggRows, rows, headers, widgetRows, fileName }
  */
 export function useAgentPanelData() {
-  const {
-    rows, headers, sessionFilter, sessionMultiFilter, thresholds, fileName,
-  } = useCsvData()
-
-  // Row scope honours the session drill-down filters (set from Session View /
-  // the timeline), matching how every view narrows its data.
-  const scopedRows = useMemo(() => {
-    if (sessionMultiFilter.length > 0) {
-      return applySessionMultiFilter(rows, headers, sessionMultiFilter)
-    }
-    return applySessionFilter(rows, headers, sessionFilter)
-  }, [rows, headers, sessionFilter, sessionMultiFilter])
+  const { rows, headers, thresholds, fileName } = useCsvData()
 
   const anomalies = useMemo(
-    () => detectAnomalies(scopedRows, headers, thresholds),
+    () => detectAnomalies(rows, headers, thresholds),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scopedRows, headers, thresholds.slowActionMs, thresholds.healthyCeilingMs],
+    [rows, headers, thresholds.slowActionMs, thresholds.healthyCeilingMs],
   )
 
   const { mapping, rows: aggRows } = useMemo(
-    () => aggregateByAction(scopedRows, headers),
-    [scopedRows, headers],
+    () => aggregateByAction(rows, headers),
+    [rows, headers],
   )
 
   const widgetRows = useMemo(
-    () => buildPerActionWidgetRows(scopedRows, headers),
-    [scopedRows, headers],
+    () => buildPerActionWidgetRows(rows, headers),
+    [rows, headers],
   )
 
   const phaseOverlap = useMemo(
-    () => buildPhaseOverlap(scopedRows, headers),
-    [scopedRows, headers],
+    () => buildPhaseOverlap(rows, headers),
+    [rows, headers],
   )
 
   const offsetDuration = useMemo(
-    () => buildOffsetDurationPoints(scopedRows, headers, thresholds),
+    () => buildOffsetDurationPoints(rows, headers, thresholds),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scopedRows, headers, thresholds.slowActionMs],
+    [rows, headers, thresholds.slowActionMs],
   )
 
   // Cross-view aggregates — so the payload can describe Session and Widget data
@@ -88,8 +79,7 @@ export function useAgentPanelData() {
   const rankingsData = useMemo(() => computeRankings(rows, headers), [rows, headers])
   const busiestData = useMemo(() => computeBusiest(rows, headers), [rows, headers])
 
-  // Dataset-wide KPIs + anomaly tally over the full scoped action set (no table
-  // filtering) — the global equivalent of Action View's rail KPIs.
+  // Dataset-wide KPIs + anomaly tally over the full action set.
   const kpis = useMemo(
     () => actionKpisFromAgg(aggRows, mapping, thresholds),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,5 +120,5 @@ export function useAgentPanelData() {
     offsetDuration,
   ])
 
-  return { buildPayload, aggRows, scopedRows, headers, widgetRows, fileName }
+  return { buildPayload, aggRows, rows, headers, widgetRows, fileName }
 }

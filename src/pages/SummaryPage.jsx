@@ -136,7 +136,7 @@ function SummaryPage() {
       <AgentChatPanel
         buildPayload={panelData.buildPayload}
         aggRows={panelData.aggRows}
-        rows={panelData.scopedRows}
+        rows={panelData.rows}
         headers={panelData.headers}
         widgetRows={panelData.widgetRows}
         fileName={panelData.fileName}
