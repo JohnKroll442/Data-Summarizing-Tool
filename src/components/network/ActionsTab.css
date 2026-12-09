@@ -1,0 +1,60 @@
+.nw-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.nw-actions-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.nw-actions-table th,
+.nw-actions-table td {
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--sap-border-subtle, #e5e9ef);
+}
+
+.nw-actions-table thead th {
+  color: var(--sap-text-muted, #556b82);
+  font-weight: var(--weight-semibold, 600);
+  position: sticky;
+  top: 0;
+  background: var(--sap-surface, #fff);
+}
+
+.nw-actions-table .nw-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-ac-event {
+  cursor: pointer;
+  font-weight: var(--weight-semibold, 600);
+}
+
+.nw-ac-event:hover {
+  background: var(--sap-surface-alt, #eef1f5);
+}
+
+.nw-ac-caret {
+  display: inline-block;
+  width: 1rem;
+  color: var(--sap-text-muted, #556b82);
+}
+
+.nw-ac-sub {
+  color: var(--sap-text-muted, #556b82);
+  font-weight: 400;
+  font-size: 0.6875rem;
+}
+
+.nw-ac-widget td {
+  background: var(--sap-surface-alt, #f7f9fb);
+}
+
+.nw-ac-indent {
+  padding-left: 1.75rem !important;
+}

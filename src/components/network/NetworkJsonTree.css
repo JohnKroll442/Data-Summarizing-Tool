@@ -1,0 +1,120 @@
+.nw-json {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.nw-json-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--sap-border, #c4ccd6);
+  flex: 0 0 auto;
+}
+
+.nw-json-search {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.nw-json-search input[type='text'] {
+  border: 1px solid var(--sap-border, #c4ccd6);
+  border-radius: var(--radius-sm, 4px);
+  padding: 0.2rem 0.4rem;
+  font-size: 0.75rem;
+  min-width: 10rem;
+}
+
+.nw-json-count {
+  font-size: 0.6875rem;
+  color: var(--sap-text-muted, #556b82);
+  min-width: 3.5rem;
+  text-align: center;
+}
+
+.nw-json-search button {
+  border: 1px solid var(--sap-border, #c4ccd6);
+  background: var(--sap-surface, #fff);
+  border-radius: var(--radius-sm, 4px);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.35rem;
+}
+
+.nw-json-search button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.nw-json-rawtoggle {
+  font-size: 0.75rem;
+  color: var(--sap-text-muted, #556b82);
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.nw-json-tree,
+.nw-json-raw {
+  flex: 1 1 auto;
+  overflow: auto;
+  margin: 0;
+  padding: 0.5rem;
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.nw-json-raw {
+  white-space: pre;
+}
+
+.nw-json-row {
+  white-space: nowrap;
+}
+
+.nw-json-row--toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.nw-json-caret {
+  display: inline-block;
+  width: 1rem;
+  color: var(--sap-text-muted, #556b82);
+}
+
+.nw-json-key {
+  color: #5e4b9c;
+}
+
+.nw-json-summary {
+  color: var(--sap-text-muted, #556b82);
+  margin-left: 0.4rem;
+}
+
+.nw-json-val--string {
+  color: #107e3e;
+}
+
+.nw-json-val--number {
+  color: #0070f2;
+}
+
+.nw-json-val--boolean {
+  color: #bb0000;
+}
+
+.nw-json-match {
+  background: rgba(240, 171, 0, 0.35);
+  border-radius: 2px;
+}
+
+.nw-json-match--active {
+  background: #f0ab00;
+  color: #1d2d3e;
+}

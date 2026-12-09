@@ -1,0 +1,75 @@
+.network-table-wrap {
+  width: 100%;
+}
+
+/* clicking rows should feel interactive */
+.network-table-wrap [role='row'] {
+  cursor: pointer;
+}
+
+.network-table-wrap .nw-row--selected {
+  background: var(--sap-blue-bg, rgba(0, 112, 242, 0.08)) !important;
+}
+
+.nw-mono,
+.nw-ellipsis {
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 0.75rem;
+}
+
+.nw-ellipsis {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* Type badges */
+.nw-type {
+  display: inline-flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+.nw-type-badge {
+  display: inline-block;
+  border-radius: var(--radius-sm, 4px);
+  padding: 0.05rem 0.35rem;
+  font-size: 0.625rem;
+  font-weight: var(--weight-semibold, 600);
+  background: var(--sap-surface-alt, #eef1f5);
+  color: var(--sap-text, #1d2d3e);
+  border: 1px solid var(--sap-border, #c4ccd6);
+}
+
+.nw-type-badge--analytics {
+  background: rgba(0, 112, 242, 0.1);
+  color: #2f68b3;
+  border-color: rgba(0, 112, 242, 0.2);
+}
+
+.nw-type-badge--metadata {
+  background: rgba(88, 64, 148, 0.1);
+  color: #5e4b9c;
+  border-color: rgba(88, 64, 148, 0.2);
+}
+
+.nw-type-badge--batch {
+  background: rgba(178, 132, 20, 0.14);
+  color: #8a6510;
+  border-color: rgba(178, 132, 20, 0.24);
+}
+
+.nw-type-badge--fact-data,
+.nw-type-badge--master-data {
+  background: var(--sap-surface-alt, #eef1f5);
+  color: var(--sap-text-muted, #556b82);
+}
+
+.nw-type-badge--data-entry {
+  background: rgba(16, 126, 62, 0.1);
+  color: var(--sap-success, #107e3e);
+  border-color: rgba(16, 126, 62, 0.22);
+}

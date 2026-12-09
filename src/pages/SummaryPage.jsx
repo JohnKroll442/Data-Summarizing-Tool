@@ -19,6 +19,7 @@ const VIEW_TABS = [
   { key: 'session', label: 'Session View' },
   { key: 'action', label: 'Action View' },
   { key: 'widget', label: 'Widget View' },
+  { key: 'network', label: 'Network' },
   { key: 'summary', label: 'Summary' },
 ]
 

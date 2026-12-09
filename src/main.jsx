@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { ThemeProvider } from '@ui5/webcomponents-react/ThemeProvider'
 import '@ui5/webcomponents-react/dist/Assets.js'
 import { CsvDataProvider } from './context/CsvDataContext.jsx'
+import { HarDataProvider } from './context/HarDataContext.jsx'
 
 // Fonts — self-hosted via fontsource, no external requests.
 // Geist (default) and IBM Plex are available; swap the --font-sans var
@@ -21,9 +22,11 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <CsvDataProvider>
-        <ThemeProvider>
-          <App />
-        </ThemeProvider>
+        <HarDataProvider>
+          <ThemeProvider>
+            <App />
+          </ThemeProvider>
+        </HarDataProvider>
       </CsvDataProvider>
     </BrowserRouter>
   </StrictMode>,

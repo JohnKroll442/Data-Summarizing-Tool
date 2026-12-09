@@ -1,0 +1,29 @@
+.cache-badge {
+  display: inline-block;
+  border-radius: var(--radius-pill, 999px);
+  padding: 0.15rem 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: var(--weight-semibold, 600);
+  line-height: 1.2;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.cache-badge--hit {
+  background: rgba(16, 126, 62, 0.12);
+  color: var(--sap-success, #107e3e);
+  border-color: rgba(16, 126, 62, 0.24);
+}
+
+.cache-badge--miss {
+  background: rgba(187, 0, 0, 0.12);
+  color: var(--sap-danger, #bb0000);
+  border-color: rgba(187, 0, 0, 0.24);
+}
+
+.cache-badge--none {
+  background: transparent;
+  color: var(--sap-text-muted, #556b82);
+  border-color: transparent;
+  padding-left: 0;
+}

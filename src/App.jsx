@@ -6,6 +6,7 @@ import SummaryView from './pages/views/SummaryView'
 import SessionView from './pages/views/SessionView'
 import ActionView from './pages/views/ActionView'
 import WidgetView from './pages/views/WidgetView'
+import NetworkView from './pages/views/NetworkView'
 import ComparePage from './pages/ComparePage'
 import SessionCompare from './pages/compare/SessionCompare'
 import ActionCompare from './pages/compare/ActionCompare'
@@ -28,6 +29,7 @@ function App() {
           <Route path="session" element={<SessionView />} />
           <Route path="action" element={<ActionView />} />
           <Route path="widget" element={<WidgetView />} />
+          <Route path="network" element={<NetworkView />} />
         </Route>
         <Route path="/compare" element={<ComparePage />}>
           <Route index element={<Navigate to="session" replace />} />
