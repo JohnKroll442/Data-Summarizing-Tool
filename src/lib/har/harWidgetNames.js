@@ -18,16 +18,20 @@ export function isContentLibStory(slim) {
 /**
  * Build a { widgetId -> displayName } map from a contentLib STORY response.
  *
- * Two sources:
- *  - resource.cdata.content.entities[].app.names — keys are JSON-array strings
- *    like `[{"story":"id"},{"table2":"<UUID>"}]`; value is the label. Key by the
- *    last UUID in the array.
- *  - resource.cdata.content.entities[].data.uqmStoryFilters[] — story filters,
- *    each with icElementStringId (the UUID) + a title; labeled "Story Filter: X".
+ * The response is the resource object. Note that SAC double-encodes several
+ * layers as JSON strings — `cdata`, `cdata.content`, and sometimes `app` /
+ * `app.names` — so each layer is normalized with asObject() before descending.
+ *
+ * Names live at content.entities[].app.names: keys are JSON-array strings like
+ * `[{"story":"storyID"},{"PageInputControlWidget":"<UUID>"}]`; the value is the
+ * label and the LAST UUID in the array is the widget id. Story filters live at
+ * entities[].data.uqmStoryFilters[] (icElementStringId + title).
  */
 export function extractWidgetNames(responseBody) {
   const root = responseBody?.resource ?? responseBody
-  const entities = root?.cdata?.content?.entities
+  const cdata = asObject(root?.cdata)
+  const content = asObject(cdata?.content)
+  const entities = content?.entities
   const map = {}
   if (!Array.isArray(entities)) return map
 

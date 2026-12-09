@@ -93,8 +93,9 @@ function NetworkView() {
     )
   }
 
-  const total = rows.length
   const parents = rows.filter((r) => r.isBatchParent).length
+  // Actual query count = flat rows + batch children (the leaf calls).
+  const leafCalls = rows.reduce((n, r) => n + (r.isBatchParent ? r.children.length : 1), 0)
 
   return (
     <>
@@ -105,7 +106,7 @@ function NetworkView() {
           <div className="network-fileinfo">
             <span className="network-filename" title={fileName}>{fileName}</span>
             <span className="network-filemeta">
-              {formatFileSize(fileSize)} · {formatCount(total)} calls{parents ? ` · ${formatCount(parents)} batched` : ''}
+              {formatFileSize(fileSize)} · {formatCount(leafCalls)} calls{parents ? ` · ${formatCount(parents)} batches` : ''}
             </span>
             <Button design="Transparent" icon="upload" onClick={() => clearHar()} tooltip="Load a different HAR">
               Load HAR

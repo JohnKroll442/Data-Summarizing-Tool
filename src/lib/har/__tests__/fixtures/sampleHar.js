@@ -122,16 +122,26 @@ const dataInputReq = {
 }
 const dataInputRes = { Batch: [{ DataSource: { InstanceId: 'INST5' }, PerformanceData: perf({ overall: 0.1 }) }] }
 
-// contentLib STORY -> widget names (note: cdata at root, no `resource` wrapper)
+// contentLib STORY -> widget names. Mirrors the real capture: cdata.content is
+// a JSON STRING (double-encoded), names keyed by JSON-array strings.
 const contentLibReq = { action: 'getContent', data: { resourceType: 'STORY' } }
 const contentLibRes = {
   cdata: {
-    content: {
+    content: JSON.stringify({
       entities: [
-        { app: { names: { '[{"story":"S1"},{"table1":"W1"}]': 'Sales_Table', '[{"story":"S1"},{"chart2":"W3"}]': 'Revenue_Chart' } } },
+        { id: 'story', name: 'Finance Story', type: 'story' },
+        {
+          id: 'app',
+          app: {
+            names: {
+              '[{"story":"storyID"},{"table1":"W1"}]': 'Sales_Table',
+              '[{"story":"storyID"},{"chart2":"W3"}]': 'Revenue_Chart',
+            },
+          },
+        },
         { data: { uqmStoryFilters: [{ icElementStringId: 'W2', title: { customTitle: 'Company Code' } }] } },
       ],
-    },
+    }),
   },
 }
 

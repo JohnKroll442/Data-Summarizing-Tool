@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { AnalyticalTable } from '@ui5/webcomponents-react/AnalyticalTable'
 import { formatDurationMs, formatFileSize, formatCount } from '../../lib/format'
 import CacheBadge from './CacheBadge'
@@ -40,6 +40,16 @@ function slug(s) {
 function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange }) {
   const selectedRef = useRef(selectedId)
   selectedRef.current = selectedId
+
+  // Expand all batch parents by default so children (the per-widget queries)
+  // are visible on load — matching the DevTools tool's default view.
+  const tableInstance = useRef(null)
+  const hasParents = useMemo(() => rows.some((r) => r.subRows && r.subRows.length), [rows])
+  useEffect(() => {
+    if (hasParents && tableInstance.current?.toggleAllRowsExpanded) {
+      tableInstance.current.toggleAllRowsExpanded(true)
+    }
+  }, [hasParents, rows])
 
   const columns = useMemo(
     () => [
@@ -127,13 +137,20 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
 
   const sortEnabled = typeof onSortChange === 'function'
 
-  const reactTableOptions = useMemo(
-    () => ({
+  const reactTableOptions = useMemo(() => {
+    // Expand every batch parent initially (react-table row id === data index for
+    // top-level rows). The effect above re-expands when rows change.
+    const expanded = {}
+    rows.forEach((r, i) => {
+      if (r.subRows && r.subRows.length) expanded[String(i)] = true
+    })
+    return {
       manualSortBy: true,
       state: { sortBy: sort ? [{ id: sort.key, desc: sort.dir === 'desc' }] : [] },
-    }),
-    [sort],
-  )
+      initialState: { expanded },
+      autoResetExpanded: false,
+    }
+  }, [sort, rows])
 
   const tableHooks = useMemo(
     () => [
@@ -171,6 +188,7 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
         data={rows}
         isTreeTable
         subRowsKey="subRows"
+        tableInstance={tableInstance}
         sortable={sortEnabled}
         scaleWidthMode="Smart"
         reactTableOptions={reactTableOptions}
