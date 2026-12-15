@@ -1,19 +1,22 @@
 import { useMemo, useState } from 'react'
-import { formatDurationMs, formatFileSize, formatCount } from '../../lib/format'
+import { formatDurationMs, formatFileSize } from '../../lib/format'
 import ActionViewSwitcher from '../ActionViewSwitcher'
 import CacheBadge from './CacheBadge'
 import NetworkJsonTree from './NetworkJsonTree'
-import NetworkPerfTree from './NetworkPerfTree'
-import { extractMeasurements, extractExecutionSteps, extractCellSizes } from '../../lib/har/harPerformance'
+import ResponsePanel from './ResponsePanel'
+import { Section, Row } from './DetailPrimitives'
+import { extractCellSizes } from '../../lib/har/harPerformance'
 import { extractStoryName, extractDimensions, extractDynamicFilters } from '../../lib/har/harLayout'
 import { matchActionForCall } from '../../lib/har/harActions'
 import './NetworkDetailsPane.css'
 
 /**
- * NetworkDetailsPane — right-side details for the selected MDS call. Sub-tabs:
- * Summary · Request · Response · Performance · Perf Tree (only when the
- * response carries ExecutionSteps) · Headers. All bodies are inline in the
- * .har, so everything resolves synchronously.
+ * NetworkDetailsPane — right-side details for the selected MDS call. Top-level
+ * tabs: Summary · Request · Response · Headers. All bodies are inline in the
+ * .har, so everything resolves synchronously. The Response tab is itself a
+ * sub-tabbed group (ResponsePanel) — Overview / Data Grid / Performance / Raw —
+ * so performance and the execution-step tree now live under Response, not as
+ * their own top-level tabs.
  */
 function NetworkDetailsPane({ row, perfLogEvents, onClose }) {
   const [tab, setTab] = useState('summary')
@@ -25,23 +28,19 @@ function NetworkDetailsPane({ row, perfLogEvents, onClose }) {
     return { requestObj: row.entry?.req ?? null, responseObj: row.entry?.res ?? null }
   }, [row])
 
-  const execSteps = useMemo(() => (responseObj ? extractExecutionSteps(responseObj) : []), [responseObj])
-
-  const tabs = useMemo(() => {
-    const base = [
+  const tabs = useMemo(
+    () => [
       { key: 'summary', label: 'Summary' },
       { key: 'request', label: 'Request' },
       { key: 'response', label: 'Response' },
-      { key: 'performance', label: 'Performance' },
-    ]
-    if (execSteps.length) base.push({ key: 'perftree', label: 'Perf Tree' })
-    base.push({ key: 'headers', label: 'Headers' })
-    return base
-  }, [execSteps.length])
+      { key: 'headers', label: 'Headers' },
+    ],
+    [],
+  )
 
   if (!row) return null
 
-  // Fall back to Summary if the active tab vanished (e.g. Perf Tree hidden).
+  // Fall back to Summary if the active tab vanished.
   const activeTab = tabs.some((t) => t.key === tab) ? tab : 'summary'
 
   return (
@@ -59,9 +58,7 @@ function NetworkDetailsPane({ row, perfLogEvents, onClose }) {
       <div className="nw-details-body">
         {activeTab === 'summary' && <SummaryTab row={row} requestObj={requestObj} responseObj={responseObj} perfLogEvents={perfLogEvents} />}
         {activeTab === 'request' && <NetworkJsonTree data={requestObj ?? {}} rootLabel="request" />}
-        {activeTab === 'response' && <NetworkJsonTree data={responseObj ?? {}} rootLabel="response" />}
-        {activeTab === 'performance' && <PerformanceTab responseObj={responseObj} isParent={row.isBatchParent} />}
-        {activeTab === 'perftree' && <NetworkPerfTree steps={execSteps} />}
+        {activeTab === 'response' && <ResponsePanel row={row} responseObj={responseObj} requestObj={requestObj} />}
         {activeTab === 'headers' && <HeadersTab row={row} />}
       </div>
     </aside>
@@ -153,55 +150,6 @@ function DimGroup({ title, dims }) {
   )
 }
 
-function PerformanceTab({ responseObj, isParent }) {
-  const [sort, setSort] = useState({ key: 'time', dir: 'desc' })
-  const measures = useMemo(() => (responseObj ? extractMeasurements(responseObj) : []), [responseObj])
-  const sorted = useMemo(() => {
-    const arr = [...measures]
-    arr.sort((a, b) => {
-      const av = a[sort.key]
-      const bv = b[sort.key]
-      if (typeof av === 'number' || typeof bv === 'number') {
-        const diff = (av ?? -Infinity) - (bv ?? -Infinity)
-        return sort.dir === 'desc' ? -diff : diff
-      }
-      const cmp = String(av ?? '').localeCompare(String(bv ?? ''))
-      return sort.dir === 'desc' ? -cmp : cmp
-    })
-    return arr
-  }, [measures, sort])
-
-  if (isParent) return <div className="nw-empty">Batch parent is an aggregate — select a child for its measurements.</div>
-  if (!measures.length) return <div className="nw-empty">No PerformanceData measurements in this response.</div>
-
-  const header = (key, label) => (
-    <th
-      className="nw-sortable"
-      onClick={() => setSort((s) => ({ key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc' }))}
-    >
-      {label}{sort.key === key ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : ''}
-    </th>
-  )
-
-  return (
-    <table className="nw-perf-table">
-      <thead>
-        <tr>{header('description', 'Description')}{header('time', 'Time')}{header('value', 'Value')}{header('calls', 'Calls')}</tr>
-      </thead>
-      <tbody>
-        {sorted.map((m, i) => (
-          <tr key={i}>
-            <td>{m.description}</td>
-            <td className="nw-num">{m.time != null ? formatDurationMs(m.time * 1000) : '—'}</td>
-            <td className="nw-num">{m.value != null ? (m.description === 'Peak memory usage estimate' ? formatFileSize(m.value) : formatCount(m.value)) : '—'}</td>
-            <td className="nw-num">{m.calls != null ? formatCount(m.calls) : '—'}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
-
 function HeadersTab({ row }) {
   const e = row.entry || {}
   return (
@@ -228,24 +176,6 @@ function HeaderList({ headers }) {
       {headers.map((h, i) => (
         <div key={i} className="nw-hdr-row"><span className="nw-hdr-name">{h.name}</span><span className="nw-hdr-val">{h.value}</span></div>
       ))}
-    </div>
-  )
-}
-
-function Section({ title, children }) {
-  return (
-    <div className="nw-section">
-      <div className="nw-section-title">{title}</div>
-      <div className="nw-section-body">{children}</div>
-    </div>
-  )
-}
-
-function Row({ label, value }) {
-  return (
-    <div className="nw-kv">
-      <span className="nw-kv-label">{label}</span>
-      <span className="nw-kv-value">{value}</span>
     </div>
   )
 }

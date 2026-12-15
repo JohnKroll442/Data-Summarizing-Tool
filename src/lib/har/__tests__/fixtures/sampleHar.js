@@ -47,7 +47,22 @@ function gridResult(instanceId, perfOpts, messages = []) {
   return {
     HostId: '506444',
     DataSource: { Type: 'Planning', SchemaName: 'TENANT_3', ObjectName: '/model/finance', InstanceId: instanceId, Alias: '' },
-    Grids: [{ CellArraySizes: [{ Rows: 48, Columns: 5 }], Messages: [] }],
+    // Real INA shape: CellArraySizes is a [rowCount, colCount] number tuple,
+    // Axes carry the tuple counts, and Cells is an object of parallel arrays.
+    Grids: [
+      {
+        Axes: [
+          { Name: 'ROWS', Type: 'Rows', TupleCount: 2 },
+          { Name: 'COLUMNS', Type: 'Columns', TupleCount: 2 },
+        ],
+        CellArraySizes: [2, 2],
+        Cells: {
+          Values: { Encoding: 'None', Values: [1200, 800, 300, 500] },
+          ValuesFormatted: { Encoding: 'None', Values: ['1,200', '800', '300', '500'] },
+        },
+        Messages: [],
+      },
+    ],
     PerformanceData: perf(perfOpts),
     PerformanceAnalysis: { Messages: messages },
   }

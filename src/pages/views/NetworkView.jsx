@@ -9,9 +9,11 @@ import MdsTab from '../../components/network/MdsTab'
 import NetworkDetailsPane from '../../components/network/NetworkDetailsPane'
 import WidgetTab from '../../components/network/WidgetTab'
 import ActionsTab from '../../components/network/ActionsTab'
+import GetResponseTab from '../../components/network/GetResponseTab'
 import './NetworkView.css'
 
 const SUB_TABS = [
+  { key: 'getresponse', label: 'GetResponse' },
   { key: 'mds', label: 'MDS Summary' },
   { key: 'widgets', label: 'Widgets' },
   { key: 'actions', label: 'Actions' },
@@ -24,9 +26,10 @@ const SUB_TABS = [
  */
 function NetworkView() {
   const { status, error, isParsing, hasHar, fileName, fileSize, rows, perfLogEvents, setHarData, clearHar } = useHarData()
-  const [subTab, setSubTab] = useState('mds')
+  const [subTab, setSubTab] = useState('getresponse')
   const [selected, setSelected] = useState(null)
   const [widgetSelected, setWidgetSelected] = useState(null)
+  const [grSelected, setGrSelected] = useState(null)
 
   const handleFiles = (files) => {
     const file = files[0]
@@ -36,6 +39,7 @@ function NetworkView() {
     }
     setSelected(null)
     setWidgetSelected(null)
+    setGrSelected(null)
     setHarData(file)
   }
 
@@ -91,7 +95,18 @@ function NetworkView() {
           </div>
         </div>
 
-        {subTab === 'mds' ? (
+        {subTab === 'getresponse' ? (
+          <div className={`network-split${grSelected ? ' is-split' : ''}`}>
+            <div className="network-table-col">
+              <GetResponseTab rows={rows} selectedId={grSelected?.id} onSelectRow={setGrSelected} />
+            </div>
+            {grSelected ? (
+              <div className="network-details-col">
+                <NetworkDetailsPane row={grSelected} perfLogEvents={perfLogEvents} onClose={() => setGrSelected(null)} />
+              </div>
+            ) : null}
+          </div>
+        ) : subTab === 'mds' ? (
           <div className={`network-split${selected ? ' is-split' : ''}`}>
             <div className="network-table-col">
               <MdsTab rows={rows} selectedId={selected?.id} onSelectRow={setSelected} />

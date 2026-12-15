@@ -1,0 +1,147 @@
+/* ResponsePanel — the sub-tabbed Response view. Shared primitives (nw-section,
+   nw-kv, nw-msg-table, nw-perf-table, nw-chip…) come from NetworkDetailsPane.css,
+   already imported by the pane. Only Response-specific layout lives here. */
+
+.nw-response {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.nw-response-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Let an embedded JSON tree / perf tree fill the Response body. */
+.nw-response-body > .nw-json {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.nw-empty {
+  padding: 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--sap-text-muted, #556b82);
+}
+
+/* Messages table gets a red left accent when any message is an error/warning. */
+.nw-msg-table--error {
+  box-shadow: inset 3px 0 0 0 var(--sap-danger, #bb0000);
+}
+
+/* Data Grid */
+.nw-datagrid {
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.nw-grid-head {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sap-text-muted, #556b82);
+  font-weight: var(--weight-semibold, 600);
+  margin-bottom: 0.3rem;
+  border-bottom: 1px solid var(--sap-border-subtle, #e5e9ef);
+  padding-bottom: 0.2rem;
+}
+
+.nw-grid-scroll {
+  max-height: 24rem;
+  overflow: auto;
+  border: 1px solid var(--sap-border-subtle, #e5e9ef);
+  border-radius: var(--radius-sm, 4px);
+}
+
+.nw-grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-grid-table td {
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--sap-border-subtle, #e5e9ef);
+  border-right: 1px solid var(--sap-border-subtle, #e5e9ef);
+  white-space: nowrap;
+}
+
+/* Pivot: sticky header band, labeled row/col headers, right-aligned values. */
+.nw-grid-pivot thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--sap-bg-subtle, #f5f6f7);
+  border-bottom: 1px solid var(--sap-border, #d1d5db);
+  border-right: 1px solid var(--sap-border-subtle, #e5e9ef);
+  padding: 0.25rem 0.5rem;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--sap-text-muted, #556b82);
+  font-weight: var(--weight-semibold, 600);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.nw-grid-pivot .nw-grid-corner {
+  text-align: left;
+}
+
+.nw-grid-pivot .nw-grid-colhead-part {
+  display: block;
+}
+
+.nw-grid-pivot .nw-grid-rowhead {
+  text-align: left;
+  font-weight: var(--weight-medium, 500);
+  color: var(--sap-text, #22303e);
+  background: var(--sap-bg-subtle, #f5f6f7);
+  border-bottom: 1px solid var(--sap-border-subtle, #e5e9ef);
+  border-right: 1px solid var(--sap-border-subtle, #e5e9ef);
+  padding: 0.2rem 0.5rem;
+  white-space: nowrap;
+}
+
+.nw-grid-pivot .nw-grid-val {
+  text-align: right;
+}
+
+.nw-grid-more {
+  font-size: 0.6875rem;
+  color: var(--sap-text-muted, #556b82);
+  padding: 0.3rem 0.1rem;
+}
+
+.nw-grid-shape {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+/* Performance sub-tab wrapper — stack the measures table and the perf tree. */
+.nw-response-perf {
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+}
+
+.nw-response-perftree {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.nw-response-perftree .nw-section-title {
+  margin-bottom: 0.3rem;
+}
