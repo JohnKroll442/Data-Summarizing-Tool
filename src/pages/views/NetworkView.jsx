@@ -1,21 +1,21 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { BusyIndicator, Button, MessageStrip } from '@ui5/webcomponents-react'
 import { HeaderPortal } from '../../context/HeaderSlot'
 import { useHarData } from '../../context/useHarData'
 import { formatFileSize, formatCount } from '../../lib/format'
 import FileUpload from '../../components/FileUpload'
 import ActionViewSwitcher from '../../components/ActionViewSwitcher'
-import NetworkTable from '../../components/network/NetworkTable'
+import MdsTab from '../../components/network/MdsTab'
 import NetworkDetailsPane from '../../components/network/NetworkDetailsPane'
+import WidgetTab from '../../components/network/WidgetTab'
 import ActionsTab from '../../components/network/ActionsTab'
 import './NetworkView.css'
 
 const SUB_TABS = [
   { key: 'mds', label: 'MDS Summary' },
+  { key: 'widgets', label: 'Widgets' },
   { key: 'actions', label: 'Actions' },
 ]
-
-const NUMERIC_KEYS = new Set(['e2eMs', 'backendMs', 'cpuMs', 'memoryBytes', 'messages'])
 
 /**
  * NetworkView — the Network tab. Blank (an uploader) until a .har is loaded;
@@ -26,7 +26,7 @@ function NetworkView() {
   const { status, error, isParsing, hasHar, fileName, fileSize, rows, perfLogEvents, setHarData, clearHar } = useHarData()
   const [subTab, setSubTab] = useState('mds')
   const [selected, setSelected] = useState(null)
-  const [sort, setSort] = useState(null)
+  const [widgetSelected, setWidgetSelected] = useState(null)
 
   const handleFiles = (files) => {
     const file = files[0]
@@ -35,32 +35,9 @@ function NetworkView() {
       // still accept — some exports are .har.json; readHarFile validates structure.
     }
     setSelected(null)
-    setSort(null)
+    setWidgetSelected(null)
     setHarData(file)
   }
-
-  const sortedRows = useMemo(() => {
-    if (!sort) return rows
-    const dir = sort.dir === 'desc' ? -1 : 1
-    const copy = [...rows]
-    copy.sort((a, b) => {
-      let av = a[sort.key]
-      let bv = b[sort.key]
-      if (sort.key === 'messages') {
-        av = a.messages?.length || 0
-        bv = b.messages?.length || 0
-      }
-      if (sort.key === 'cache') {
-        av = a.cacheHit === false ? 0 : a.cacheHit === true ? 1 : 2
-        bv = b.cacheHit === false ? 0 : b.cacheHit === true ? 1 : 2
-      }
-      if (NUMERIC_KEYS.has(sort.key)) {
-        return ((av ?? -Infinity) - (bv ?? -Infinity)) * dir
-      }
-      return String(av ?? '').localeCompare(String(bv ?? '')) * dir
-    })
-    return copy
-  }, [rows, sort])
 
   // Empty / parsing / error states — the uploader lives in the tab.
   if (!hasHar) {
@@ -117,17 +94,22 @@ function NetworkView() {
         {subTab === 'mds' ? (
           <div className={`network-split${selected ? ' is-split' : ''}`}>
             <div className="network-table-col">
-              <NetworkTable
-                rows={sortedRows}
-                selectedId={selected?.id}
-                onSelectRow={setSelected}
-                sort={sort}
-                onSortChange={setSort}
-              />
+              <MdsTab rows={rows} selectedId={selected?.id} onSelectRow={setSelected} />
             </div>
             {selected ? (
               <div className="network-details-col">
                 <NetworkDetailsPane row={selected} perfLogEvents={perfLogEvents} onClose={() => setSelected(null)} />
+              </div>
+            ) : null}
+          </div>
+        ) : subTab === 'widgets' ? (
+          <div className={`network-split${widgetSelected ? ' is-split' : ''}`}>
+            <div className="network-table-col">
+              <WidgetTab rows={rows} selectedId={widgetSelected?.id} onSelectRow={setWidgetSelected} />
+            </div>
+            {widgetSelected ? (
+              <div className="network-details-col">
+                <NetworkDetailsPane row={widgetSelected} perfLogEvents={perfLogEvents} onClose={() => setWidgetSelected(null)} />
               </div>
             ) : null}
           </div>

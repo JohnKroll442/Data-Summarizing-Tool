@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { AnalyticalTable } from '@ui5/webcomponents-react/AnalyticalTable'
 import { formatDurationMs, formatFileSize, formatCount } from '../../lib/format'
 import CacheBadge from './CacheBadge'
+import TypeBadges from './TypeBadges'
 import './NetworkTable.css'
 
 /**
@@ -17,39 +18,9 @@ import './NetworkTable.css'
 const num = (v) => (typeof v === 'number' ? v : null)
 const dash = '—'
 
-function TypeBadges({ row }) {
-  const badges = []
-  badges.push(row.type)
-  if (row.isDataInput) badges.push('Data Entry')
-  if (row.subType) badges.push(row.subType)
-  return (
-    <span className="nw-type">
-      {badges.map((b, i) => (
-        <span key={i} className={`nw-type-badge nw-type-badge--${slug(b)}`}>
-          {b}
-        </span>
-      ))}
-    </span>
-  )
-}
-
-function slug(s) {
-  return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-')
-}
-
-function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange }) {
+function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange, height = '65vh', noDataText = 'No INA/MDS calls in this HAR.' }) {
   const selectedRef = useRef(selectedId)
   selectedRef.current = selectedId
-
-  // Expand all batch parents by default so children (the per-widget queries)
-  // are visible on load — matching the DevTools tool's default view.
-  const tableInstance = useRef(null)
-  const hasParents = useMemo(() => rows.some((r) => r.subRows && r.subRows.length), [rows])
-  useEffect(() => {
-    if (hasParents && tableInstance.current?.toggleAllRowsExpanded) {
-      tableInstance.current.toggleAllRowsExpanded(true)
-    }
-  }, [hasParents, rows])
 
   const columns = useMemo(
     () => [
@@ -137,20 +108,15 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
 
   const sortEnabled = typeof onSortChange === 'function'
 
-  const reactTableOptions = useMemo(() => {
-    // Expand every batch parent initially (react-table row id === data index for
-    // top-level rows). The effect above re-expands when rows change.
-    const expanded = {}
-    rows.forEach((r, i) => {
-      if (r.subRows && r.subRows.length) expanded[String(i)] = true
-    })
-    return {
+  // Batch rows start collapsed; click the row's expand arrow to reveal children.
+  const reactTableOptions = useMemo(
+    () => ({
       manualSortBy: true,
       state: { sortBy: sort ? [{ id: sort.key, desc: sort.dir === 'desc' }] : [] },
-      initialState: { expanded },
       autoResetExpanded: false,
-    }
-  }, [sort, rows])
+    }),
+    [sort],
+  )
 
   const tableHooks = useMemo(
     () => [
@@ -182,13 +148,12 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
   }
 
   return (
-    <div className="network-table-wrap">
+    <div className="network-table-wrap" style={{ height }}>
       <AnalyticalTable
         columns={columns}
         data={rows}
         isTreeTable
         subRowsKey="subRows"
-        tableInstance={tableInstance}
         sortable={sortEnabled}
         scaleWidthMode="Smart"
         reactTableOptions={reactTableOptions}
@@ -197,7 +162,7 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
         onRowClick={handleRowClick}
         visibleRowCountMode="Auto"
         minRows={1}
-        noDataText="No INA/MDS calls in this HAR."
+        noDataText={noDataText}
       />
     </div>
   )

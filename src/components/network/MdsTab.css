@@ -1,0 +1,37 @@
+/* MDS Summary sub-tab. The filter bar reuses `.summary-filters` (defined in
+   SessionSummaryTable.css, already bundled app-wide); only MDS-specific layout
+   lives here. */
+
+/* The tab is a FIXED-height flex column (matching the details pane's 65vh): the
+   filter bar takes its natural height and the table fills the rest. This keeps
+   the table's height stable and definite — critical for UI5 AnalyticalTable's
+   `visibleRowCountMode="Auto"`, which otherwise ping-pongs (ResizeObserver loop)
+   when total content overflows the column and the page scrollbar toggles. */
+.mds-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  height: 65vh;
+  min-height: 0;
+}
+
+.mds-tab .summary-filters {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
+/* More controls than the Widgets bar (six dropdowns + toggle + search), so let
+   the row wrap instead of overflowing on narrower viewports. */
+.mds-filters {
+  flex-wrap: wrap;
+}
+
+.mds-table-area {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.mds-search {
+  flex: 0 1 12rem;
+  min-width: 7rem;
+}

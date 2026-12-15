@@ -1,0 +1,82 @@
+/* Widgets sub-tab. The filter bar reuses `.summary-filters` (defined in
+   SessionSummaryTable.css, already bundled app-wide); only widget-specific
+   cell styling lives here. */
+
+.widget-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  height: 65vh;
+  min-height: 0;
+}
+
+.widget-tab .summary-filters {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
+/* Fill the space below the filter bar with a definite, stable height — see the
+   note in MdsTab.css for why this matters to AnalyticalTable's Auto row mode. */
+.widget-table-wrap {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.widget-table-wrap [role='row'] {
+  cursor: pointer;
+}
+
+.widget-table-wrap .nw-row--selected {
+  background: var(--sap-blue-bg, rgba(0, 112, 242, 0.08)) !important;
+}
+
+/* Widgets with at least one cache miss get a red left accent so they stand out
+   — the reason this view exists. */
+.widget-table-wrap .wg-row--hasmiss {
+  box-shadow: inset 3px 0 0 0 var(--sap-danger, #bb0000);
+}
+
+.wg-name {
+  font-weight: var(--weight-semibold, 600);
+  color: var(--sap-text, #1d2d3e);
+}
+
+.wg-call-badge {
+  display: inline-block;
+  border-radius: var(--radius-pill, 999px);
+  padding: 0.05rem 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: var(--weight-semibold, 600);
+  background: var(--sap-surface-alt, #eef1f5);
+  color: var(--sap-text, #1d2d3e);
+  border: 1px solid var(--sap-border, #c4ccd6);
+}
+
+/* "X Hit / Y Miss" aggregate cell — keep the green/red coloring per the ask. */
+.wg-cache-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: var(--weight-semibold, 600);
+}
+
+.wg-hit-count {
+  color: var(--sap-success, #107e3e);
+}
+
+.wg-miss-count {
+  color: var(--sap-danger, #bb0000);
+}
+
+.wg-miss-count--zero {
+  color: var(--sap-text-muted, #556b82);
+  font-weight: 400;
+}
+
+.wg-cache-sep {
+  color: var(--sap-text-muted, #556b82);
+  font-weight: 400;
+}

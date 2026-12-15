@@ -10,6 +10,12 @@ import { extractPerformance, extractMessages } from './harPerformance'
 import { batchChildren, collectBatchTiming, findBatchResponseSlice } from './harBatch'
 import { isContentLibStory } from './harWidgetNames'
 import { isPerfLogEntry } from './harPerfLog'
+import { extractStoryName } from './harLayout'
+
+/** StoryId from a request node's ClientInfo.Context, else ''. */
+function extractStoryId(node) {
+  return node?.ClientInfo?.Context?.StoryId || ''
+}
 
 const PERFLOG_RE = /userFriendlyPerfLog/
 
@@ -126,6 +132,8 @@ export function buildRows(model, widgetNames = {}) {
         widgetIds: c.widgetId,
         widget: resolveWidget(c.widgetId),
         objectId: c.objectId,
+        storyId: extractStoryId(c.requestSlice),
+        storyName: extractStoryName(c.requestSlice),
         cacheHit: timing.childPerf[c.instanceId]?.cacheHit ?? null,
         e2eMs: timing.childDurations[c.instanceId] ?? null,
         backendMs: secToMs(timing.childPerf[c.instanceId]?.backend),
@@ -148,6 +156,8 @@ export function buildRows(model, widgetNames = {}) {
         widgetIds: [],
         widget: '',
         objectId: '',
+        storyId: '',
+        storyName: '',
         cacheHit: null,
         e2eMs: timing.parentDurationMs,
         backendMs: null,
@@ -163,6 +173,7 @@ export function buildRows(model, widgetNames = {}) {
 
     // Plain Analytics / Metadata / Data Input / Unknown — flat rows.
     const perf = extractPerformance(e.res)
+    const storyNode = cls.isDataInput ? dataInputAnalytics(e.req) : e.req
     const widgetIds = cls.isDataInput ? extractWidgetId(dataInputAnalytics(e.req)) : extractWidgetId(e.req)
     rows.push({
       id: sigOf(e),
@@ -175,6 +186,8 @@ export function buildRows(model, widgetNames = {}) {
       widgetIds,
       widget: resolveWidget(widgetIds),
       objectId: cls.isDataInput ? extractObjectId(dataInputAnalytics(e.req)) : extractObjectId(e.req, cls),
+      storyId: extractStoryId(storyNode),
+      storyName: extractStoryName(storyNode),
       cacheHit: perf.cacheHit,
       e2eMs: e.time,
       backendMs: secToMs(perf.backend),
