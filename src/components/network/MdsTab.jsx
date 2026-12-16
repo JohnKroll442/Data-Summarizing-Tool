@@ -1,4 +1,4 @@
-import { useMemo, useState, useDeferredValue, startTransition } from 'react'
+import { useMemo, useState, startTransition } from 'react'
 import { Card, CardHeader } from '@ui5/webcomponents-react'
 import { formatDurationMs, formatCount } from '../../lib/format'
 import MultiFilterMenu from '../MultiFilterMenu'
@@ -170,8 +170,6 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
   }
 
   const tableRows = viewMode === 'flat' ? sortedLeaves : sortedRows
-  const deferredTableRows = useDeferredValue(tableRows)
-  const isTransitioning = tableRows !== deferredTableRows
 
   return (
     <div className="mds-tab">
@@ -215,9 +213,10 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
         )}
       </div>
 
-      <div className={`mds-table-area${isTransitioning ? ' mds-table-area--pending' : ''}`}>
+      <div className="mds-table-area">
         <NetworkTable
-          rows={deferredTableRows}
+          key={viewMode}
+          rows={tableRows}
           selectedId={selectedId}
           onSelectRow={onSelectRow}
           sort={sort}

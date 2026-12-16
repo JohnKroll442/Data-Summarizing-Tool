@@ -92,10 +92,3 @@
   flex: 0 1 12rem;
   min-width: 7rem;
 }
-
-/* Visual feedback while the deferred table re-render is in progress. */
-.mds-table-area--pending {
-  opacity: 0.5;
-  pointer-events: none;
-  transition: opacity 0.1s;
-}
