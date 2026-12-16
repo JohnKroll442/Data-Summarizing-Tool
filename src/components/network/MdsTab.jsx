@@ -1,19 +1,22 @@
-import { useMemo, useState } from 'react'
-import { formatCount } from '../../lib/format'
+import { useMemo, useState, useDeferredValue, startTransition } from 'react'
+import { Card, CardHeader } from '@ui5/webcomponents-react'
+import { formatDurationMs, formatCount } from '../../lib/format'
 import MultiFilterMenu from '../MultiFilterMenu'
 import DurationFilterMenu from '../DurationFilterMenu'
 import NetworkTable from './NetworkTable'
+import { filterGetResponse, computeGetResponseKpis } from './getResponseUtils'
 import './MdsTab.css'
 
 /**
- * MdsTab — the Network tab's "MDS Summary" sub-tab: the batch/flat INA call tree
- * (NetworkTable) plus a filter bar. Filtering is TREE-AWARE: a batch parent is
- * kept whenever at least one of its children matches, and its visible children
- * are narrowed to the matches — so you can still see which batch a surviving
- * call came from instead of losing the grouping.
+ * MdsTab — the Network tab's "MDS Summary" sub-tab: a persistent KPI strip
+ * (Total / Cache Hit % / Hits / Misses / Avg E2E / Avg Backend) above the INA
+ * call table. KPIs are computed from filtered Analytics+Metadata leaves and
+ * update as filters change.
  *
- * Owns the sort state too (top-level rows only; children stay grouped), so the
- * whole MDS pipeline — filter then sort — lives in one place.
+ * Two view modes toggled by the "Flat view / Tree view" button:
+ *  - Tree (default): batch/flat INA call tree with filter bar. Filtering is
+ *    TREE-AWARE: a batch parent is kept whenever at least one child matches.
+ *  - Flat: all leaf calls expanded to the same level, fully sortable uniformly.
  */
 
 const CACHE_OPTIONS = ['Hit', 'Miss', 'Unknown']
@@ -67,9 +70,9 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
   const [duration, setDuration] = useState(null)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState(null)
+  const [viewMode, setViewMode] = useState('tree')
 
-  // Options come from ALL leaves (unfiltered) so toggling one filter never
-  // removes another's choices.
+  // All leaf calls (unfiltered) — drives filter option lists.
   const allLeaves = useMemo(() => flattenLeaves(rows), [rows])
   const typeOptions = useMemo(() => uniqueSorted(allLeaves.map((l) => l.type)), [allLeaves])
   const widgetOptions = useMemo(() => uniqueSorted(allLeaves.map((l) => l.widget)), [allLeaves])
@@ -86,8 +89,26 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
     duration != null ||
     needle.length > 0
 
-  // Tree-aware filter: keep a batch parent if any child matches (narrowing its
-  // children to the matches); keep a flat row if it matches.
+  // Flat filtered leaves — for KPI strip (always) and flat mode table.
+  const filteredLeaves = useMemo(() => {
+    if (!anyActive) return allLeaves
+    const f = {
+      cacheSet: new Set(cacheFilter),
+      typeSet: new Set(typeFilter),
+      widgetSet: new Set(widgetFilter),
+      objectSet: new Set(objectFilter),
+      storySet: new Set(storyFilter),
+      duration,
+      needle,
+    }
+    return allLeaves.filter((l) => leafMatches(l, f))
+  }, [allLeaves, anyActive, cacheFilter, typeFilter, widgetFilter, objectFilter, storyFilter, duration, needle])
+
+  // KPIs — from filtered Analytics+Metadata leaves, always visible.
+  const kpis = useMemo(() => computeGetResponseKpis(filterGetResponse(filteredLeaves)), [filteredLeaves])
+
+  // Tree-aware filter for tree mode: keep a batch parent if any child matches,
+  // narrowing its visible children to the matches.
   const filteredRows = useMemo(() => {
     if (!anyActive) return rows
     const f = {
@@ -124,10 +145,19 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
     return copy
   }, [filteredRows, sort])
 
-  const shownLeaves = useMemo(
-    () => filteredRows.reduce((n, r) => n + (r.isBatchParent ? r.children.length : 1), 0),
-    [filteredRows],
-  )
+  // Sorted flat leaves for flat mode — all leaf calls uniformly sortable.
+  const sortedLeaves = useMemo(() => {
+    if (!sort) return filteredLeaves
+    const dir = sort.dir === 'desc' ? -1 : 1
+    const copy = [...filteredLeaves]
+    copy.sort((a, b) => {
+      const av = sortLeafValue(a, sort.key)
+      const bv = sortLeafValue(b, sort.key)
+      if (NUMERIC_KEYS.has(sort.key)) return ((av ?? -Infinity) - (bv ?? -Infinity)) * dir
+      return String(av ?? '').localeCompare(String(bv ?? '')) * dir
+    })
+    return copy
+  }, [filteredLeaves, sort])
 
   const clearAll = () => {
     setCacheFilter([])
@@ -139,8 +169,21 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
     setSearch('')
   }
 
+  const tableRows = viewMode === 'flat' ? sortedLeaves : sortedRows
+  const deferredTableRows = useDeferredValue(tableRows)
+  const isTransitioning = tableRows !== deferredTableRows
+
   return (
     <div className="mds-tab">
+      <div className="mds-kpi-strip">
+        <KpiCard label="Total Calls" value={formatCount(kpis.total)} />
+        <KpiCard label="Cache Hit %" value={kpis.hitPct} />
+        <KpiCard label="Cache Hits" value={formatCount(kpis.hitCount)} variant="hit" />
+        <KpiCard label="Cache Misses" value={formatCount(kpis.missCount)} variant="miss" />
+        <KpiCard label="Avg E2E" value={kpis.avgE2eMs != null ? formatDurationMs(kpis.avgE2eMs) : '—'} />
+        <KpiCard label="Avg Backend" value={kpis.avgBackendMs != null ? formatDurationMs(kpis.avgBackendMs) : '—'} />
+      </div>
+
       <div className="summary-filters mds-filters">
         <MultiFilterMenu label="Cache" options={CACHE_OPTIONS} selected={cacheFilter} onChange={setCacheFilter} showSelectAll={false} />
         <MultiFilterMenu label="Type" options={typeOptions} selected={typeFilter} onChange={setTypeFilter} />
@@ -155,8 +198,15 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <button
+          type="button"
+          className={`mds-view-btn${viewMode === 'flat' ? ' mds-view-btn--active' : ''}`}
+          onClick={() => startTransition(() => setViewMode((v) => (v === 'tree' ? 'flat' : 'tree')))}
+        >
+          {viewMode === 'tree' ? 'Flat view' : 'Tree view'}
+        </button>
         <span className="summary-filter-count">
-          {formatCount(shownLeaves)}{anyActive ? ` of ${formatCount(allLeaves.length)}` : ''} calls
+          {formatCount(filteredLeaves.length)}{anyActive ? ` of ${formatCount(allLeaves.length)}` : ''} calls
         </span>
         {anyActive && (
           <button type="button" className="summary-filter-clear" onClick={clearAll}>
@@ -165,9 +215,9 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
         )}
       </div>
 
-      <div className="mds-table-area">
+      <div className={`mds-table-area${isTransitioning ? ' mds-table-area--pending' : ''}`}>
         <NetworkTable
-          rows={sortedRows}
+          rows={deferredTableRows}
           selectedId={selectedId}
           onSelectRow={onSelectRow}
           sort={sort}
@@ -177,6 +227,20 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
         />
       </div>
     </div>
+  )
+}
+
+function KpiCard({ label, value, variant }) {
+  const cls =
+    variant === 'hit'
+      ? 'mds-kpi-value mds-kpi-value--hit'
+      : variant === 'miss'
+      ? 'mds-kpi-value mds-kpi-value--miss'
+      : 'mds-kpi-value'
+  return (
+    <Card header={<CardHeader titleText={label} />}>
+      <div className={cls}>{value}</div>
+    </Card>
   )
 }
 

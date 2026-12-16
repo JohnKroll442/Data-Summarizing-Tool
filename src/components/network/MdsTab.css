@@ -2,17 +2,74 @@
    SessionSummaryTable.css, already bundled app-wide); only MDS-specific layout
    lives here. */
 
-/* The tab is a FIXED-height flex column (matching the details pane's 65vh): the
-   filter bar takes its natural height and the table fills the rest. This keeps
-   the table's height stable and definite — critical for UI5 AnalyticalTable's
-   `visibleRowCountMode="Auto"`, which otherwise ping-pongs (ResizeObserver loop)
-   when total content overflows the column and the page scrollbar toggles. */
+/* The tab is a FIXED-height flex column: the KPI strip, filter bar, and table
+   share this height, with the table filling the remaining space. The definite
+   height is critical for UI5 AnalyticalTable's `visibleRowCountMode="Auto"`,
+   which ping-pongs (ResizeObserver loop) when height is unconstrained. */
 .mds-tab {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  height: 65vh;
+  height: 72vh;
   min-height: 0;
+}
+
+/* KPI strip: 6 cards in a single row, responsive down to 3 then 2 columns. */
+.mds-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 70rem) {
+  .mds-kpi-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .mds-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mds-kpi-value {
+  font-size: 1.25rem;
+  font-weight: var(--weight-semibold, 600);
+  color: var(--sap-text, #1d2d3e);
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+
+.mds-kpi-value--hit {
+  color: var(--sap-success, #107e3e);
+}
+
+.mds-kpi-value--miss {
+  color: var(--sap-danger, #bb0000);
+}
+
+/* Tree/Flat toggle button — lives in the filter bar alongside the dropdowns. */
+.mds-view-btn {
+  padding: 0 0.75rem;
+  height: 2rem;
+  border: 1px solid var(--sap-field-border, #89919a);
+  border-radius: 0.25rem;
+  background: var(--sap-background, #fff);
+  color: var(--sap-text, #1d2d3e);
+  font-size: 0.875rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mds-view-btn:hover {
+  background: var(--sapButton_Hover_Background, #f4f4f4);
+}
+
+.mds-view-btn--active {
+  background: var(--sapButton_Selected_Background, #0a6ed1);
+  color: var(--sapButton_Selected_TextColor, #fff);
+  border-color: var(--sapButton_Selected_Background, #0a6ed1);
 }
 
 .mds-tab .summary-filters {
@@ -34,4 +91,11 @@
 .mds-search {
   flex: 0 1 12rem;
   min-width: 7rem;
+}
+
+/* Visual feedback while the deferred table re-render is in progress. */
+.mds-table-area--pending {
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity 0.1s;
 }
