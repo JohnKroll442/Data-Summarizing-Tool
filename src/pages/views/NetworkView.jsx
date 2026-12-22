@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { BusyIndicator, Button, MessageStrip } from '@ui5/webcomponents-react'
 import { HeaderPortal } from '../../context/HeaderSlot'
 import { useHarData } from '../../context/useHarData'
 import { formatFileSize, formatCount } from '../../lib/format'
+import { buildHarPayload } from '../../lib/har/buildHarPayload'
 import FileUpload from '../../components/FileUpload'
 import ActionViewSwitcher from '../../components/ActionViewSwitcher'
 import MdsTab from '../../components/network/MdsTab'
 import NetworkDetailsPane from '../../components/network/NetworkDetailsPane'
 import WidgetTab from '../../components/network/WidgetTab'
 import ActionsTab from '../../components/network/ActionsTab'
+import NetworkSummaryPanel from '../../components/network/NetworkSummaryPanel'
 import './NetworkView.css'
 
 const SUB_TABS = [
@@ -23,10 +25,26 @@ const SUB_TABS = [
  * Details pane, plus an Actions sub-tab (perfLog events + waterfall).
  */
 function NetworkView() {
-  const { status, error, isParsing, hasHar, fileName, fileSize, rows, perfLogEvents, setHarData, clearHar } = useHarData()
+  const { status, error, isParsing, hasHar, fileName, fileSize, model, rows, perfLogEvents, setHarData, clearHar } = useHarData()
   const [subTab, setSubTab] = useState('mds')
   const [selected, setSelected] = useState(null)
   const [widgetSelected, setWidgetSelected] = useState(null)
+  // AI summary is cached here so it persists across sub-tab switches; reset when
+  // a new HAR loads (keyed on fileName below).
+  const [summary, setSummary] = useState(null)
+  const [summaryFile, setSummaryFile] = useState(fileName)
+
+  // New HAR loaded → drop the cached summary.
+  if (summaryFile !== fileName) {
+    setSummaryFile(fileName)
+    setSummary(null)
+  }
+
+  // Compact JSON payload the HAR AI backend narrates. Rebuilt only when the
+  // parsed model changes (i.e. a new HAR), not on tab/selection changes.
+  const buildPayload = useMemo(() => {
+    return () => buildHarPayload({ model, rows, perfLogEvents, fileName })
+  }, [model, rows, perfLogEvents, fileName])
 
   const handleFiles = (files) => {
     const file = files[0]
@@ -90,6 +108,8 @@ function NetworkView() {
             </Button>
           </div>
         </div>
+
+        <NetworkSummaryPanel buildPayload={buildPayload} summary={summary} onSummary={setSummary} />
 
         {subTab === 'mds' ? (
           <div className={`network-split${selected ? ' is-split' : ''}`}>

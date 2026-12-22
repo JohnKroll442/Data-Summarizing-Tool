@@ -1,11 +1,13 @@
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Button, Select, Option } from '@ui5/webcomponents-react'
 import '@ui5/webcomponents-icons/dist/home.js'
 import '@ui5/webcomponents-icons/dist/action-settings.js'
 import '@ui5/webcomponents-icons/dist/discussion.js'
 import { useCsvData } from '../context/useCsvData'
+import { useHarData } from '../context/useHarData'
 import { useAgentPanelData } from '../context/useAgentPanelData'
+import { buildHarPayload } from '../lib/har/buildHarPayload'
 import { HeaderSlotProvider } from '../context/HeaderSlot'
 import ActionViewSwitcher from '../components/ActionViewSwitcher'
 import ThresholdSettingsDialog from '../components/ThresholdSettingsDialog'
@@ -46,6 +48,17 @@ function SummaryPage() {
   // useAgentPanelData (called before the hasData guard to satisfy rules-of-hooks).
   const [chatOpen, setChatOpen] = useState(false)
   const panelData = useAgentPanelData()
+  // HAR data for the Network tab. The single "Ask AI" button is context-aware:
+  // on the Network view it drives the .har AI (dedicated backend path), on the
+  // CSV views it drives the dataset AI. Hooks run before the hasData guard to
+  // satisfy rules-of-hooks.
+  const har = useHarData()
+  const harBuildPayload = useCallback(
+    () => buildHarPayload({
+      model: har.model, rows: har.rows, perfLogEvents: har.perfLogEvents, fileName: har.fileName,
+    }),
+    [har.model, har.rows, har.perfLogEvents, har.fileName],
+  )
 
   if (!hasData) {
     return <Navigate to="/" replace />
@@ -53,6 +66,25 @@ function SummaryPage() {
 
   const canSwitch = recentFiles.length > 1
   const activeSegment = location.pathname.split('/').pop()
+  // On the Network tab the assistant speaks HAR; everywhere else it speaks CSV.
+  const isNetwork = activeSegment === 'network'
+  const chatProps = isNetwork
+    ? {
+        mode: 'har',
+        buildPayload: harBuildPayload,
+        fileName: har.fileName,
+        resetKey: `har:${har.fileName}`,
+      }
+    : {
+        mode: 'csv',
+        buildPayload: panelData.buildPayload,
+        aggRows: panelData.aggRows,
+        rows: panelData.rows,
+        headers: panelData.headers,
+        widgetRows: panelData.widgetRows,
+        fileName: panelData.fileName,
+        resetKey: `csv:${panelData.fileName}`,
+      }
 
   return (
     <div className="summary-page">
@@ -103,7 +135,7 @@ function SummaryPage() {
               icon="discussion"
               design="Emphasized"
               className="summary-ai-btn"
-              tooltip="Ask AI about this dataset"
+              tooltip={isNetwork ? 'Ask AI about this HAR capture' : 'Ask AI about this dataset'}
               onClick={() => setChatOpen(true)}
             >
               Ask AI
@@ -133,14 +165,10 @@ function SummaryPage() {
       </div>
 
       {/* Global AI assistant — mounted once here so it opens from any view and
-          its chat history survives switching tabs. */}
+          its chat history survives switching tabs. Context-aware: on the Network
+          tab it drives the .har AI, elsewhere the CSV dataset AI. */}
       <AgentChatPanel
-        buildPayload={panelData.buildPayload}
-        aggRows={panelData.aggRows}
-        rows={panelData.rows}
-        headers={panelData.headers}
-        widgetRows={panelData.widgetRows}
-        fileName={panelData.fileName}
+        {...chatProps}
         isOpen={chatOpen}
         onClose={() => setChatOpen(false)}
       />

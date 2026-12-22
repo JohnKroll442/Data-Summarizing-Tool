@@ -49,6 +49,7 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from orchestrate import orchestrate
 from skills import AVAILABLE_SKILLS
+from har_analyze import run_har_summary, run_har_chat
 import mesh_store
 
 # ─── app setup ────────────────────────────────────────────────────────────────
@@ -687,6 +688,129 @@ def delete_session(session_id):
         log.info("Session deleted: %s", session_id)
         return jsonify({"deleted": True, "session_id": session_id})
     return jsonify({"error": f"Session '{session_id}' not found"}), 404
+
+
+# ─── HAR / Network-tab AI (dedicated path) ───────────────────────────────────
+#
+#   POST   /api/har/summary                 Auto-generated network summary.
+#   POST   /api/har/session                 Start a chat, run the first question.
+#   POST   /api/har/session/<id>/continue   Ask a follow-up (session holds payload).
+#   DELETE /api/har/session/<id>            Clear the chat session.
+#
+# These reuse call_llm() (via har_analyze) and the mesh_store session store but
+# NOT the CSV orchestrator — HAR data has its own shape. The compact payload from
+# buildHarPayload.js is sent whole; there is no row-detail store for HAR.
+
+
+def _har_not_configured():
+    """Shared 'backend LLM not wired up' response — rendered as a friendly
+    bubble by the frontend (it checks status == 'not_configured')."""
+    return jsonify({
+        "status":  "not_configured",
+        "message": (
+            "call_llm() in backend/llm.py is not yet implemented. "
+            "Paste the network call from backend/README.md into the function, "
+            "then set AI_CORE_URL and AI_CORE_TOKEN (or LLM_URL/LLM_API_KEY) in backend/.env."
+        ),
+    }), 200
+
+
+def _is_not_configured(exc: Exception) -> bool:
+    """True when the error means the LLM isn't wired up yet (stub not filled in,
+    or no credentials in .env) — as opposed to a real upstream API failure."""
+    if isinstance(exc, NotImplementedError):
+        return True
+    return isinstance(exc, RuntimeError) and "No LLM configured" in str(exc)
+
+
+
+@app.route("/api/har/summary", methods=["POST"])
+def har_summary():
+    """Generate the auto-summary for a HAR payload. Body: { payload }."""
+    body = request.get_json(force=True, silent=True) or {}
+    payload = body.get("payload")
+    if not isinstance(payload, dict):
+        return jsonify({"error": "'payload' must be a JSON object"}), 400
+
+    try:
+        return jsonify(run_har_summary(payload)), 200
+    except Exception as exc:  # noqa: BLE001 — never leak a raw 500/traceback
+        if _is_not_configured(exc):
+            return _har_not_configured()
+        log.exception("HAR summary failure")
+        return jsonify({"error": f"Internal error: {exc}"}), 500
+
+
+@app.route("/api/har/session", methods=["POST"])
+def har_session():
+    """Start a HAR chat session. Body: { question, payload }."""
+    body = request.get_json(force=True, silent=True) or {}
+    question = body.get("question", "").strip()
+    payload = body.get("payload")
+    if not question:
+        return jsonify({"error": "'question' is required"}), 400
+    if not isinstance(payload, dict):
+        return jsonify({"error": "'payload' must be a JSON object"}), 400
+
+    session_id = str(uuid.uuid4())
+    # dataset_id=None: HAR has no row-detail store; the payload lives on the session.
+    mesh_store.create_session(session_id, None, question, payload,
+                              intent="HAR_CHAT", steps=[])
+
+    try:
+        result = run_har_chat([], payload, question)
+    except Exception as exc:  # noqa: BLE001
+        if _is_not_configured(exc):
+            return _har_not_configured()
+        log.exception("HAR session failure")
+        return jsonify({"error": f"Internal error: {exc}", "session_id": session_id}), 500
+
+    text = result.get("response_text", "")
+    mesh_store.append_to_history(session_id, "user", question, agent="har")
+    mesh_store.append_to_history(session_id, "assistant", text, agent="har")
+    result["session_id"] = session_id
+    return jsonify(result), 200
+
+
+@app.route("/api/har/session/<session_id>/continue", methods=["POST"])
+def har_session_continue(session_id):
+    """Ask a follow-up in a HAR chat session. Body: { question }."""
+    session = mesh_store.get_session(session_id)
+    if session is None:
+        return jsonify({"error": f"Session '{session_id}' not found or expired"}), 404
+
+    body = request.get_json(force=True, silent=True) or {}
+    question = body.get("question", "").strip()
+    if not question:
+        return jsonify({"error": "'question' is required"}), 400
+
+    payload = session.get("payload") or {}
+    history = mesh_store.get_llm_history(session_id)
+
+    try:
+        result = run_har_chat(history, payload, question)
+    except Exception as exc:  # noqa: BLE001
+        if _is_not_configured(exc):
+            return _har_not_configured()
+        log.exception("HAR session continue failure")
+        return jsonify({"error": f"Internal error: {exc}", "session_id": session_id}), 500
+
+    text = result.get("response_text", "")
+    mesh_store.append_to_history(session_id, "user", question, agent="har")
+    mesh_store.append_to_history(session_id, "assistant", text, agent="har")
+    result["session_id"] = session_id
+    return jsonify(result), 200
+
+
+@app.route("/api/har/session/<session_id>", methods=["DELETE"])
+def har_session_delete(session_id):
+    """Clear a HAR chat session."""
+    if session_id in mesh_store.sessions:
+        del mesh_store.sessions[session_id]
+        log.info("HAR session deleted: %s", session_id)
+        return jsonify({"deleted": True, "session_id": session_id})
+    return jsonify({"error": f"Session '{session_id}' not found"}), 404
+
 
 
 # ─── Dataset snapshots (disk persistence) ─────────────────────────────────────

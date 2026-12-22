@@ -18,6 +18,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { ChartDataContext } from './chartChat/ChartDataContext'
 import ChartBlock from './chartChat/ChartBlock'
+import { MarkdownResponse as SharedMarkdown } from './chat/Markdown'
 import './AgentChatPanel.css'
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'
@@ -44,12 +45,55 @@ const EXAMPLE_PROMPTS = [
   'Give me a full performance summary.',
 ]
 
+// HAR / Network-tab mode talks to the dedicated backend path and sends the
+// compact HAR payload instead of agg_rows/widget_rows. The same chat component
+// switches between the two based on `mode` so the single top-bar "Ask AI" button
+// is context-aware (CSV views → dataset AI; Network view → .har AI).
+const HAR_EXAMPLE_PROMPTS = [
+  'What are the slowest MDS calls and why?',
+  'Which actions are backend-bound?',
+  "What's the cache hit rate?",
+  'What does the tree view show vs the flat view?',
+]
+
+// Per-mode wiring: endpoint paths, the create-call body, the empty-state copy,
+// and whether chart directives are supported (HAR answers are markdown-only).
+const MODES = {
+  csv: {
+    title: 'AI Assistant',
+    createUrl: () => `${BACKEND}/api/session`,
+    continueUrl: (id) => `${BACKEND}/api/session/${id}/continue`,
+    deleteUrl: (id) => `${BACKEND}/api/session/${id}`,
+    examplePrompts: EXAMPLE_PROMPTS,
+    emptyHeading: 'Ask anything about your data',
+    emptySub: 'Ask a question and the assistant analyzes your data and answers directly.',
+    placeholder: 'Ask about anomalies, KPIs, users, stories… (Enter to send)',
+    supportsCharts: true,
+  },
+  har: {
+    title: 'Network AI',
+    createUrl: () => `${BACKEND}/api/har/session`,
+    continueUrl: (id) => `${BACKEND}/api/har/session/${id}/continue`,
+    deleteUrl: (id) => `${BACKEND}/api/har/session/${id}`,
+    examplePrompts: HAR_EXAMPLE_PROMPTS,
+    emptyHeading: 'Ask anything about this HAR',
+    emptySub: 'Ask about the MDS calls, cache hits/misses, batches, actions, or the Network views.',
+    placeholder: 'Ask about MDS calls, cache, batches, actions… (Enter to send)',
+    supportsCharts: false,
+  },
+}
+
 // Stable, unique key for each message so React reconciles by identity, not by
 // list position.
 let _msgSeq = 0
 const stampMsg = (msg) => ({ id: `m${++_msgSeq}`, ...msg })
 
-export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, widgetRows, fileName, isOpen, onClose }) {
+export default function AgentChatPanel({ mode = 'csv', buildPayload, aggRows, rows, headers, widgetRows, fileName, resetKey, isOpen, onClose }) {
+  const cfg = MODES[mode] || MODES.csv
+  // Identity of the current conversation context. When it changes (a new file,
+  // or switching between CSV views and the Network tab) the session + history
+  // are dropped so the chat always matches the data on screen.
+  const conversationKey = resetKey ?? `${mode}:${fileName}`
   // Flat message list. Each item: { type, text?, data? }
   // types: 'user' | 'response'
   const [messages,   setMessages]   = useState([])
@@ -95,19 +139,20 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
     return () => window.removeEventListener('keydown', onKey)
   }, [isOpen, onClose])
 
-  // When the underlying dataset changes (new file loaded), the existing session
-  // still points at the old — now stale or evicted — dataset. Drop it so the
-  // next question opens a fresh session against the new data (FM4).
-  const prevFileRef = useRef(fileName)
+  // When the conversation context changes (new file, or switching between the
+  // CSV views and the Network tab) the existing session points at stale data.
+  // Drop it so the next question opens a fresh session against the data on
+  // screen (FM4).
+  const prevKeyRef = useRef(conversationKey)
   useEffect(() => {
-    if (prevFileRef.current === fileName) return
-    prevFileRef.current = fileName
+    if (prevKeyRef.current === conversationKey) return
+    prevKeyRef.current = conversationKey
     if (sessionId) {
-      fetchWithTimeout(`${BACKEND}/api/session/${sessionId}`, { method: 'DELETE' }, 10000)
+      fetchWithTimeout(cfg.deleteUrl(sessionId), { method: 'DELETE' }, 10000)
         .catch(() => { /* best-effort — backend evicts stale sessions on TTL anyway */ })
     }
     setSessionId(null); setMessages([]); setQuestion(''); setError(null)
-  }, [fileName, sessionId])
+  }, [conversationKey, sessionId, cfg])
 
   const isInputDisabled = loading
 
@@ -125,26 +170,27 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
       let res, data
 
       if (!sessionId) {
-        // First question — create a session and upload the dataset
+        // First question — create a session and upload the data
         const payload = buildPayload()
-        res = await fetchWithTimeout(`${BACKEND}/api/session`, {
+        // CSV mode sends agg_rows/widget_rows for on-demand backend queries;
+        // HAR mode sends only the compact payload (no row-detail store).
+        const body = mode === 'har'
+          ? { question: q, payload }
+          : { question: q, payload, agg_rows: aggRows || [], widget_rows: widgetRows || [], agent: 'auto' }
+        res = await fetchWithTimeout(cfg.createUrl(), {
           method:  'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            question: q, payload,
-            agg_rows:    aggRows    || [],
-            widget_rows: widgetRows || [],
-            agent: 'auto',
-          }),
+          body: JSON.stringify(body),
         })
         data = await res.json()
         if (res.ok && data.session_id) setSessionId(data.session_id)
       } else {
-        // Follow-up — no re-upload needed, session holds the dataset
-        res = await fetchWithTimeout(`${BACKEND}/api/session/${sessionId}/continue`, {
+        // Follow-up — no re-upload needed, session holds the data
+        const body = mode === 'har' ? { question: q } : { question: q, agent: 'auto' }
+        res = await fetchWithTimeout(cfg.continueUrl(sessionId), {
           method:  'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: q, agent: 'auto' }),
+          body: JSON.stringify(body),
         })
         data = await res.json()
       }
@@ -168,7 +214,7 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
     } finally {
       setLoading(false)
     }
-  }, [loading, sessionId, buildPayload, aggRows, widgetRows])
+  }, [loading, sessionId, mode, cfg, buildPayload, aggRows, widgetRows])
 
   // ── Submit from the text input ─────────────────────────────────────────────
   const handleSubmit = useCallback(async (e) => {
@@ -188,7 +234,7 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
 
   const handleClear = async () => {
     if (sessionId) {
-      try { await fetchWithTimeout(`${BACKEND}/api/session/${sessionId}`, { method: 'DELETE' }, 10000) }
+      try { await fetchWithTimeout(cfg.deleteUrl(sessionId), { method: 'DELETE' }, 10000) }
       catch (_) { /* best-effort */ }
     }
     setMessages([]); setSessionId(null); setQuestion(''); setError(null)
@@ -196,7 +242,8 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
 
   const isEmpty = messages.length === 0 && !loading && !error
 
-  // Data sources a ```chart directive in an answer can resolve against.
+  // Data sources a ```chart directive in an answer can resolve against (CSV mode
+  // only — HAR answers are markdown-only).
   const chartData = useMemo(
     () => ({ aggRows, rows, headers, widgetRows }),
     [aggRows, rows, headers, widgetRows],
@@ -206,7 +253,7 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
     <div
       className={`ai-chat-page${isOpen ? ' ai-chat-page--open' : ''}`}
       role="dialog"
-      aria-label="AI Assistant"
+      aria-label={cfg.title}
       aria-modal="true"
     >
       {/* ── Header ── */}
@@ -219,7 +266,7 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
             <circle cx="12" cy="10" r="0.4" fill="currentColor" stroke="none"/>
             <circle cx="15" cy="10" r="0.4" fill="currentColor" stroke="none"/>
           </svg>
-          AI Assistant
+          {cfg.title}
         </div>
 
         <div className="ai-chat-header-actions">
@@ -245,12 +292,12 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
           {isEmpty && (
             <div className="ai-chat-empty">
               <div className="ai-chat-empty-icon">💬</div>
-              <h3>Ask anything about your data</h3>
+              <h3>{cfg.emptyHeading}</h3>
               <p className="ai-chat-empty-sub">
-                Ask a question and the assistant analyzes your data and answers directly.
+                {cfg.emptySub}
               </p>
               <div className="ai-chat-empty-prompts">
-                {EXAMPLE_PROMPTS.map((p) => (
+                {cfg.examplePrompts.map((p) => (
                   <button
                     key={p}
                     type="button"
@@ -275,7 +322,7 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
             )
             if (msg.type === 'response') return (
               <div key={msg.id} ref={isLastResponse ? lastResponseRef : null} className="ai-chat-message ai-chat-message--ai">
-                <AiResponseBody response={msg.data} />
+                <AiResponseBody response={msg.data} supportsCharts={cfg.supportsCharts} />
                 {msg.data.next_steps?.length > 0 && (
                   <NextSteps
                     steps={msg.data.next_steps}
@@ -315,7 +362,7 @@ export default function AgentChatPanel({ buildPayload, aggRows, rows, headers, w
           <textarea
             ref={inputRef}
             className="ai-chat-input"
-            placeholder="Ask about anomalies, KPIs, users, stories… (Enter to send)"
+            placeholder={cfg.placeholder}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -364,7 +411,7 @@ function NextSteps({ steps, onSelect, disabled }) {
 
 // ── AI response body ──────────────────────────────────────────────────────────
 
-function AiResponseBody({ response }) {
+function AiResponseBody({ response, supportsCharts = true }) {
   const badge = response.intent
     ? response.intent.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
     : null
@@ -385,7 +432,7 @@ function AiResponseBody({ response }) {
             <p>Paste the <code>call_llm()</code> implementation from <code>backend/README.md</code> into <code>backend/llm.py</code>, then set <code>AI_CORE_URL</code> and <code>AI_CORE_TOKEN</code> in <code>backend/.env</code>.</p>
           </div>
         )
-        : <MarkdownResponse text={response.response_text || response.text || ''} />
+        : <MarkdownResponse text={response.response_text || response.text || ''} supportsCharts={supportsCharts} />
       }
       {notes.length > 0 && (
         <details className="ai-chat-notes">
@@ -402,98 +449,8 @@ function AiResponseBody({ response }) {
   )
 }
 
-function MarkdownResponse({ text }) {
-  if (!text) return null
-  const lines = text.split('\n'); const blocks = []; let tableLines = []; let inCode = false; let codeLines = []; let fenceTag = ''
-  const flushTable = () => { if (tableLines.length) { blocks.push({ type: 'table', lines: [...tableLines] }); tableLines = [] } }
-  // A fenced block tagged `chart` becomes a chart directive; every other fence
-  // (tagged or not) stays a plain code block, so existing output is unchanged.
-  const flushCode  = () => {
-    if (fenceTag === 'chart') blocks.push({ type: 'chart', raw: codeLines.join('\n') })
-    else if (codeLines.length) blocks.push({ type: 'code', lines: [...codeLines] })
-    codeLines = []; inCode = false; fenceTag = ''
-  }
-  for (const line of lines) {
-    if (line.startsWith('```')) { if (inCode) { flushCode(); continue } flushTable(); inCode = true; fenceTag = line.slice(3).trim().toLowerCase(); continue }
-    if (inCode) { codeLines.push(line); continue }
-    if (line.trim().startsWith('|')) { tableLines.push(line); continue }
-    flushTable()
-    if      (line.startsWith('### ')) blocks.push({ type: 'h3', text: line.slice(4) })
-    else if (line.startsWith('## '))  blocks.push({ type: 'h2', text: line.slice(3) })
-    else if (line.startsWith('# '))   blocks.push({ type: 'h1', text: line.slice(2) })
-    else if (/^\s*([-*_])\1{2,}\s*$/.test(line)) blocks.push({ type: 'hr' })
-    else if (line.startsWith('> '))   blocks.push({ type: 'quote', text: line.slice(2) })
-    else if (/^\s*\d+\.\s+/.test(line)) blocks.push({ type: 'oli', text: line.replace(/^\s*\d+\.\s+/, '') })
-    else if (line.startsWith('- ') || line.startsWith('* ')) blocks.push({ type: 'uli', text: line.slice(2) })
-    else if (line.trim() === '')      blocks.push({ type: 'br' })
-    else                              blocks.push({ type: 'p',  text: line })
-  }
-  flushTable(); if (inCode) flushCode()
-
-  // Group consecutive list / quote lines into their wrapping element: a bare
-  // <li> outside a <ul>/<ol> is invalid HTML (FM2), and ordered lists,
-  // blockquotes and horizontal rules now render at all (FM7).
-  const out = []
-  for (let i = 0; i < blocks.length; ) {
-    const b = blocks[i]
-    if (b.type === 'uli' || b.type === 'oli' || b.type === 'quote') {
-      const kind = b.type
-      const items = []
-      while (i < blocks.length && blocks[i].type === kind) { items.push(blocks[i]); i++ }
-      out.push({ type: kind === 'uli' ? 'ul' : kind === 'oli' ? 'ol' : 'quote', items })
-    } else {
-      out.push(b); i++
-    }
-  }
-
-  return (
-    <div className="ai-chat-markdown">
-      {out.map((b, i) => {
-        if (b.type === 'h1')    return <h1 key={i}>{ri(b.text)}</h1>
-        if (b.type === 'h2')    return <h2 key={i}>{ri(b.text)}</h2>
-        if (b.type === 'h3')    return <h3 key={i}>{ri(b.text)}</h3>
-        if (b.type === 'hr')    return <hr key={i} />
-        if (b.type === 'br')    return <br key={i} />
-        if (b.type === 'code')  return <pre key={i} className="ai-chat-code"><code>{b.lines.join('\n')}</code></pre>
-        if (b.type === 'chart') return <ChartBlock key={i} raw={b.raw} />
-        if (b.type === 'table') return <MdTable key={i} lines={b.lines} />
-        if (b.type === 'ul')    return <ul key={i} className="ai-chat-md-list">{b.items.map((it, j) => <li key={j}>{ri(it.text)}</li>)}</ul>
-        if (b.type === 'ol')    return <ol key={i} className="ai-chat-md-list">{b.items.map((it, j) => <li key={j}>{ri(it.text)}</li>)}</ol>
-        if (b.type === 'quote') return <blockquote key={i} className="ai-chat-md-quote">{b.items.map((it, j) => <p key={j}>{ri(it.text)}</p>)}</blockquote>
-        return <p key={i}>{ri(b.text)}</p>
-      })}
-    </div>
-  )
-}
-
-function ri(text) {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((p, i) => {
-    if (p.startsWith('**') && p.endsWith('**')) return <strong key={i}>{p.slice(2,-2)}</strong>
-    if (p.startsWith('`')  && p.endsWith('`'))  return <code   key={i}>{p.slice(1,-1)}</code>
-    return p
-  })
-}
-
-function MdTable({ lines }) {
-  const rows = lines.filter((l) => !l.match(/^\s*\|[-:| ]+\|\s*$/)).map((l) => l.replace(/^\||\|$/g,'').split('|').map((c) => c.trim()))
-  if (!rows.length) return null
-  const [head, ...body] = rows
-  const cols = head.length
-  // Normalise ragged rows to the header column count — pad short rows, drop
-  // overflow — so an uneven agent-emitted row can't collapse or spill the grid (FH4).
-  const fit = (row) => {
-    const r = row.slice(0, cols)
-    while (r.length < cols) r.push('')
-    return r
-  }
-  return (
-    <div className="ai-chat-table-wrap">
-      <table className="ai-chat-md-table">
-        <thead><tr>{head.map((c,i) => <th key={i}>{ri(c)}</th>)}</tr></thead>
-        <tbody>{body.map((row,ri_) => <tr key={ri_}>{fit(row).map((c,ci) => <td key={ci}>{ri(c)}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
-  )
+function MarkdownResponse({ text, supportsCharts = true }) {
+  return <SharedMarkdown text={text} renderChart={supportsCharts ? (raw) => <ChartBlock raw={raw} /> : undefined} />
 }
 
 

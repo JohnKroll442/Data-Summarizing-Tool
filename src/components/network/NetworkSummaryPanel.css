@@ -1,0 +1,85 @@
+.nw-summary {
+  border: 1px solid var(--sap-border, #d9dfe6);
+  border-radius: 8px;
+  background: var(--sap-surface, #fff);
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.nw-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.nw-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: var(--weight-semibold, 600);
+  color: var(--sap-text, #1d2d3e);
+}
+
+.nw-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nw-summary-btn {
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: var(--weight-semibold, 600);
+  padding: 0.35rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--sap-accent, #0a6ed1);
+  color: #fff;
+  cursor: pointer;
+}
+
+.nw-summary-btn:hover:not(:disabled) {
+  background: var(--sap-accent-hover, #085caf);
+}
+
+.nw-summary-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.nw-summary-btn--ghost {
+  background: transparent;
+  color: var(--sap-text-muted, #556b82);
+  border-color: var(--sap-border, #d9dfe6);
+}
+
+.nw-summary-btn--ghost:hover:not(:disabled) {
+  background: var(--sap-surface-alt, #eef1f5);
+}
+
+.nw-summary-error {
+  font-size: 0.8rem;
+  color: var(--sap-negative, #bb0000);
+}
+
+.nw-summary-loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--sap-text-muted, #556b82);
+}
+
+.nw-summary-body {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--sap-text, #1d2d3e);
+  max-height: 40vh;
+  overflow-y: auto;
+  border-top: 1px solid var(--sap-border, #d9dfe6);
+  padding-top: 0.6rem;
+}
