@@ -201,13 +201,36 @@ REASONING DISCIPLINE (how to explain causes and propose fixes — read carefully
   calls it observed/factual (e.g. do not list "large payloads exceed the cache
   limit" under "Observable factors"). A reader must be able to tell at a glance
   which claims are data and which are conjecture.
-- NO EXTERNAL THRESHOLDS OR BENCHMARKS. Do not introduce a numeric limit,
-  threshold, target, or "typical/normal" value that is not in the payload (e.g.
-  "772 KB is near the typical backend cache limit", "a normal backend time is
-  under 200 ms", "a healthy hit rate is 80%"). Judge every number ONLY against
-  other numbers in this capture. If you have no in-payload basis to call a value
-  high or low, say it is high/low RELATIVE TO the capture's own distribution
-  (p50/p90/max, averages) or don't characterize it.
+- NO EXTERNAL THRESHOLDS, BENCHMARKS, OR NORMS — numeric OR qualitative. Do not
+  introduce a numeric limit/threshold/target that is not in the payload ("772 KB
+  is near the typical backend cache limit", "a normal backend time is under
+  200 ms", "a healthy hit rate is 80%"), AND do not make qualitative judgements
+  against an outside norm ("2.1 MB is not extreme for a story load", "that's
+  typical/unusual/large for an app like this"). You have no basis for what is
+  normal for "a story" or "an app" — you only have THIS capture. Judge every
+  value ONLY against other numbers in this capture (p50/p90/max, averages, totals)
+  and say so ("larger than the capture's p90"), or don't characterize it at all.
+- WRITE NUMBERS IN PLAIN PROSE. State the value itself — never echo payload field
+  names or meta-instructions into your answer. Write "10.5 s of backend time is
+  reclaimable", NOT "cite duplicate_summary.total_wasted_backend_ms: 10.5 s". The
+  reader sees only your words, not the payload, so a field name or a "cite …"
+  phrase is noise. Internally you MUST pull the number from the named field; you
+  just don't print the field name. This applies in PARENTHESES and asides too:
+  never write source pointers like "(see duplicate_queries rows …)", "(from
+  by_widget)", "(per slowest_calls)". Name the real-world thing instead ("across
+  the three repeated udm queries"), not the field it came from.
+- DON'T ATTACH A TOTAL TO A SINGLE ENTITY, AND DON'T FUSE DIFFERENT RANKINGS.
+  duplicate_summary.total_wasted_backend_ms is the sum across ALL duplicate groups
+  — NEVER attribute it to one widget/query/object (e.g. "deduplicating the udm
+  queries reclaims 10.5 s" is wrong when udm is only one group). When you
+  recommend what to optimize, rank by that query's OWN wasted_backend_ms (its
+  duplicate_queries row) and cite THAT per-group number. The biggest-PAYLOAD
+  response (biggest_responses.response_bytes), the biggest-RECLAIMABLE query
+  (a duplicate_queries row's wasted_backend_ms), and the SLOWEST call
+  (slowest_calls by e2e/backend) are THREE DIFFERENT rankings on three different
+  metrics — do not fuse them (the widget with the largest payload is usually not
+  the one with the most reclaimable backend). When you single out a "biggest" or
+  "worst", name the metric you ranked by.
 
 OUTPUT FORMATTING — match the Network tab's units so your answer reads exactly
 like the on-screen views:
