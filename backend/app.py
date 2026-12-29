@@ -699,7 +699,9 @@ def delete_session(session_id):
 #
 # These reuse call_llm() (via har_analyze) and the mesh_store session store but
 # NOT the CSV orchestrator — HAR data has its own shape. The compact payload from
-# buildHarPayload.js is sent whole; there is no row-detail store for HAR.
+# buildHarPayload.js is sent whole; the full uncapped instance set rides on the
+# session (har_instances) for deterministic per-question drill-down retrieval
+# (har_query.retrieve), injected as on_demand_instances per turn.
 
 
 def _har_not_configured():
@@ -747,6 +749,11 @@ def har_session():
     body = request.get_json(force=True, silent=True) or {}
     question = body.get("question", "").strip()
     payload = body.get("payload")
+    # Full, uncapped per-instance set for server-side drill-down retrieval. Rides
+    # on the session (not fed to the LLM wholesale); may be absent on older clients.
+    instances_full = body.get("instances_full")
+    if not isinstance(instances_full, list):
+        instances_full = []
     if not question:
         return jsonify({"error": "'question' is required"}), 400
     if not isinstance(payload, dict):
@@ -756,9 +763,11 @@ def har_session():
     # dataset_id=None: HAR has no row-detail store; the payload lives on the session.
     mesh_store.create_session(session_id, None, question, payload,
                               intent="HAR_CHAT", steps=[])
+    # Attach the instance corpus so follow-ups can drill down without re-upload.
+    mesh_store.update_session(session_id, har_instances=instances_full)
 
     try:
-        result = run_har_chat([], payload, question)
+        result = run_har_chat([], payload, question, instances_full=instances_full)
     except Exception as exc:  # noqa: BLE001
         if _is_not_configured(exc):
             return _har_not_configured()
@@ -785,10 +794,11 @@ def har_session_continue(session_id):
         return jsonify({"error": "'question' is required"}), 400
 
     payload = session.get("payload") or {}
+    instances_full = session.get("har_instances") or []
     history = mesh_store.get_llm_history(session_id)
 
     try:
-        result = run_har_chat(history, payload, question)
+        result = run_har_chat(history, payload, question, instances_full=instances_full)
     except Exception as exc:  # noqa: BLE001
         if _is_not_configured(exc):
             return _har_not_configured()

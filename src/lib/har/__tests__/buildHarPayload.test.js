@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildHarPayload } from '../buildHarPayload'
+import { buildHarPayload, buildHarInstances } from '../buildHarPayload'
 
 const rows = [
   {
@@ -95,6 +95,20 @@ describe('buildHarPayload', () => {
     expect(dup).toBeDefined()
     expect(dup.count).toBe(2)
     expect(dup.total_backend_ms).toBe(1050)
+    // Reclaimable cost = repeats only (total minus one kept run): 1050 × 1/2.
+    expect(dup.wasted_backend_ms).toBe(525)
+  })
+
+  it('exposes precomputed duplicate totals (so the narrator never hand-sums rows)', () => {
+    const s = mds.duplicate_summary
+    // Only Chart A repeats in the fixture (count 2).
+    expect(s.total_duplicate_queries).toBe(1)
+    expect(s.total_duplicate_executions).toBe(2)
+    expect(s.total_wasted_backend_ms).toBe(525)
+    // CPU for Chart A: 120 + 60 = 180 total → 180 × 1/2 wasted.
+    expect(s.total_wasted_cpu_ms).toBe(90)
+    // Display siblings are attached for the ms totals.
+    expect(s.total_wasted_backend_ms_fmt).toBe('525 ms')
   })
 
   it('surfaces backend warnings and errors, grouped as distinct messages with counts', () => {
@@ -126,6 +140,49 @@ describe('buildHarPayload', () => {
     expect(openStory.top_widget.duration_ms).toBe(3600)
   })
 
+  it('exposes a per-instance drill-down list (every leaf call, with IDs + timings)', () => {
+    const inst = mds.instances
+    expect(inst.total).toBe(4) // 2 batch children + Table C + Chart A repeat
+    expect(inst.returned).toBe(4)
+    expect(inst.truncated).toBe(false)
+    expect(inst.rows).toHaveLength(4)
+    // each row carries the fields needed to answer instance-level questions
+    const row = inst.rows[0]
+    for (const k of ['instance_id', 'type', 'widget', 'object', 'cache_hit', 'e2e_ms', 'backend_ms']) {
+      expect(row).toHaveProperty(k)
+    }
+    // can be filtered by widget + backend time (the capability the chat needs)
+    const tableC = inst.rows.find((r) => r.widget === 'Table C')
+    expect(tableC.backend_ms).toBe(1200)
+  })
+
+  it('attaches view-formatted _fmt siblings for durations and sizes', () => {
+    // Table C e2e is 1500 ms → "1.5 s"; backend 1200 ms → "1.2 s"
+    const slow = mds.slowest_calls[0]
+    expect(slow.e2e_ms).toBe(1500)
+    expect(slow.e2e_ms_fmt).toBe('1.5 s')
+    // sub-second stays in ms
+    const sub = mds.slowest_calls.find((c) => c.e2e_ms < 1000)
+    if (sub) expect(sub.e2e_ms_fmt).toMatch(/ ms$/)
+    // bytes format like the views (1024-based)
+    expect(mds.timing.total_response_bytes_fmt).toMatch(/(B|KB|MB|GB)$/)
+    // per-action widget durations too
+    const openStory = payload.action_summary.slowest_actions.find((a) => a.action === 'Open Story')
+    expect(openStory.widgets[0].backend_ms_fmt).toBe('2.8 s') // 2800 ms
+  })
+
+  it('exposes each action\'s full per-widget phase breakdown (for drill-down follow-ups)', () => {
+    const openStory = payload.action_summary.slowest_actions.find((a) => a.action === 'Open Story')
+    expect(openStory.widgets).toHaveLength(2)
+    // sorted by duration descending
+    expect(openStory.widgets[0].widget_name).toBe('Chart A')
+    expect(openStory.widgets[0].backend_ms).toBe(2800)
+    expect(openStory.widgets[1].widget_name).toBe('Chart B')
+    // longest backend among THIS action's widgets = Chart A (2800), not Chart B
+    const maxBackend = Math.max(...openStory.widgets.map((w) => w.backend_ms))
+    expect(maxBackend).toBe(2800)
+  })
+
   it('ranks slowest actions by duration descending', () => {
     expect(payload.action_summary.slowest_actions[0].action).toBe('Open Story')
     expect(payload.action_summary.total_actions).toBe(2)
@@ -151,5 +208,26 @@ describe('buildHarPayload', () => {
     expect(empty.action_summary.total_actions).toBe(0)
     expect(empty.mds_summary.cache.hit_rate_pct).toBeNull()
     expect(empty.mds_summary.timing.total_response_bytes).toBe(0)
+  })
+})
+
+describe('buildHarInstances (uncapped on-demand retrieval corpus)', () => {
+  it('returns every leaf call (not capped like mds_summary.instances), with _fmt siblings', () => {
+    const all = buildHarInstances({ rows })
+    // 4 leaves: 2 batch children + 2 flat rows (the batch parent is excluded).
+    expect(all.length).toBe(4)
+    const widgets = all.map((r) => r.widget).sort()
+    expect(widgets).toEqual(['Chart A', 'Chart A', 'Chart B', 'Table C'])
+    // Every row carries the same shape as the capped list, plus display siblings.
+    const tableC = all.find((r) => r.widget === 'Table C')
+    expect(tableC.backend_ms).toBe(1200)
+    expect(tableC.backend_ms_fmt).toBe('1.2 s')
+    expect(tableC.cache_hit).toBe(true)
+    expect(tableC).toHaveProperty('instance_id')
+  })
+
+  it('is resilient to missing/empty input', () => {
+    expect(buildHarInstances({})).toEqual([])
+    expect(buildHarInstances()).toEqual([])
   })
 })

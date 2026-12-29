@@ -4,26 +4,32 @@ import { Button, Select, Option } from '@ui5/webcomponents-react'
 import '@ui5/webcomponents-icons/dist/home.js'
 import '@ui5/webcomponents-icons/dist/action-settings.js'
 import '@ui5/webcomponents-icons/dist/discussion.js'
+import '@ui5/webcomponents-icons/dist/table-view.js'
+import '@ui5/webcomponents-icons/dist/chain-link.js'
 import { useCsvData } from '../context/useCsvData'
 import { useHarData } from '../context/useHarData'
 import { useAgentPanelData } from '../context/useAgentPanelData'
-import { buildHarPayload } from '../lib/har/buildHarPayload'
+import { buildHarPayload, buildHarInstances } from '../lib/har/buildHarPayload'
 import { HeaderSlotProvider } from '../context/HeaderSlot'
 import ActionViewSwitcher from '../components/ActionViewSwitcher'
 import ThresholdSettingsDialog from '../components/ThresholdSettingsDialog'
 import AgentChatPanel from '../components/AgentChatPanel'
 import './SummaryPage.css'
 
-// The four CSV views plus the roll-up Summary, in tab order. `key` matches
-// the nested route segment under /summary (see App.jsx).
+// The CSV views plus the roll-up Summary, in tab order. `key` matches the
+// nested route segment under /summary (see App.jsx). The Network tab is NOT
+// here — it is its own HAR section, entered by uploading a .har.
 const VIEW_TABS = [
   { key: 'raw', label: 'Raw Data View' },
   { key: 'session', label: 'Session View' },
   { key: 'action', label: 'Action View' },
   { key: 'widget', label: 'Widget View' },
-  { key: 'network', label: 'Network' },
   { key: 'summary', label: 'Summary' },
 ]
+
+// The lone tab shown in the HAR section header (NetworkView owns its own
+// MDS / Widgets / Actions sub-tabs below this bar).
+const NETWORK_TABS = [{ key: 'network', label: 'Network' }]
 
 /**
  * SummaryPage — shell for the four CSV views (Raw, Session, Action, Widget).
@@ -59,19 +65,37 @@ function SummaryPage() {
     }),
     [har.model, har.rows, har.perfLogEvents, har.fileName],
   )
+  // Full, uncapped per-instance corpus — sent once on session create for
+  // server-side on-demand drill-down retrieval (separate from the compact
+  // payload above, which keeps its 200-row narration cap).
+  const harBuildInstances = useCallback(
+    () => buildHarInstances({ rows: har.rows }),
+    [har.rows],
+  )
 
-  if (!hasData) {
+  const activeSegment = location.pathname.split('/').pop()
+  // Which section are we in? The Network tab is the HAR section; every other
+  // segment is the CSV section. This is route-driven so the "Ask AI" assistant
+  // and the tab bar always match the section, regardless of what was uploaded
+  // last.
+  const isNetwork = activeSegment === 'network'
+
+  // Mode-aware guard (replaces the old CSV-only redirect). The HAR section needs
+  // a HAR in any non-idle status (so parsing / error states still render in
+  // NetworkView); the CSV section needs CSV data. Hooks above all run first.
+  if (isNetwork) {
+    if (har.status === 'idle') return <Navigate to="/" replace />
+  } else if (!hasData) {
     return <Navigate to="/" replace />
   }
 
-  const canSwitch = recentFiles.length > 1
-  const activeSegment = location.pathname.split('/').pop()
+  const canSwitch = !isNetwork && recentFiles.length > 1
   // On the Network tab the assistant speaks HAR; everywhere else it speaks CSV.
-  const isNetwork = activeSegment === 'network'
   const chatProps = isNetwork
     ? {
         mode: 'har',
         buildPayload: harBuildPayload,
+        buildInstances: harBuildInstances,
         fileName: har.fileName,
         resetKey: `har:${har.fileName}`,
       }
@@ -114,10 +138,10 @@ function SummaryPage() {
       )}
 
       <ActionViewSwitcher
-        views={VIEW_TABS}
+        views={isNetwork ? NETWORK_TABS : VIEW_TABS}
         activeView={activeSegment}
-        onChange={(seg) => navigate(seg)}
-        ariaLabel="Summary views"
+        onChange={isNetwork ? () => {} : (seg) => navigate(seg)}
+        ariaLabel={isNetwork ? 'Network section' : 'Summary views'}
         startContent={
           <Button
             icon="nav-back"
@@ -131,6 +155,31 @@ function SummaryPage() {
         }
         endContent={
           <>
+            {/* Cross-section shortcut — only when the OTHER section has data
+                loaded this session. */}
+            {isNetwork
+              ? hasData && (
+                  <Button
+                    icon="table-view"
+                    design="Transparent"
+                    className="summary-section-switch"
+                    tooltip="Switch to the CSV views"
+                    onClick={() => navigate('/summary/raw')}
+                  >
+                    CSV views
+                  </Button>
+                )
+              : har.status === 'ready' && (
+                  <Button
+                    icon="chain-link"
+                    design="Transparent"
+                    className="summary-section-switch"
+                    tooltip="Switch to the Network (HAR) section"
+                    onClick={() => navigate('/summary/network')}
+                  >
+                    Network (HAR)
+                  </Button>
+                )}
             <Button
               icon="discussion"
               design="Emphasized"
@@ -140,13 +189,15 @@ function SummaryPage() {
             >
               Ask AI
             </Button>
-            <Button
-              icon="action-settings"
-              design="Transparent"
-              className="summary-settings-btn"
-              tooltip="Threshold settings"
-              onClick={() => setThresholdDialogOpen(true)}
-            />
+            {!isNetwork && (
+              <Button
+                icon="action-settings"
+                design="Transparent"
+                className="summary-settings-btn"
+                tooltip="Threshold settings"
+                onClick={() => setThresholdDialogOpen(true)}
+              />
+            )}
           </>
         }
       />

@@ -4,14 +4,16 @@ import { formatDurationMs, formatCount } from '../../lib/format'
 import MultiFilterMenu from '../MultiFilterMenu'
 import DurationFilterMenu from '../DurationFilterMenu'
 import NetworkTable from './NetworkTable'
-import { filterGetResponse, computeGetResponseKpis } from './getResponseUtils'
+import { computeGetResponseKpis } from './getResponseUtils'
 import './MdsTab.css'
 
 /**
  * MdsTab — the Network tab's "MDS Summary" sub-tab: a persistent KPI strip
  * (Total / Cache Hit % / Hits / Misses / Avg E2E / Avg Backend) above the INA
- * call table. KPIs are computed from filtered Analytics+Metadata leaves and
- * update as filters change.
+ * call table. KPIs are computed from ALL filtered leaf calls — the same set the
+ * table shows and the "N calls" count reports — so the Total Calls figure always
+ * matches the table (including sync "Batch"/Data-Input leaves, which carry their
+ * own cache state).
  *
  * Two view modes toggled by the "Flat view / Tree view" button:
  *  - Tree (default): batch/flat INA call tree with filter bar. Filtering is
@@ -104,8 +106,11 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
     return allLeaves.filter((l) => leafMatches(l, f))
   }, [allLeaves, anyActive, cacheFilter, typeFilter, widgetFilter, objectFilter, storyFilter, duration, needle])
 
-  // KPIs — from filtered Analytics+Metadata leaves, always visible.
-  const kpis = useMemo(() => computeGetResponseKpis(filterGetResponse(filteredLeaves)), [filteredLeaves])
+  // KPIs — computed over ALL filtered leaf calls (the exact set the table shows
+  // and the "N calls" label counts), so Total Calls / Hits never disagree with
+  // the table or the AI payload. filterGetResponse is intentionally NOT applied
+  // here: a sync "Batch"/Data-Input leaf is a real call with a real cache state.
+  const kpis = useMemo(() => computeGetResponseKpis(filteredLeaves), [filteredLeaves])
 
   // Tree-aware filter for tree mode: keep a batch parent if any child matches,
   // narrowing its visible children to the matches.

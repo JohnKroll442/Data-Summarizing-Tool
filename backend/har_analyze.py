@@ -16,8 +16,12 @@ LLM narrates numbers it is given rather than parsing the raw ~GB HAR.
 """
 
 import json
+import logging
 
 from llm import call_llm
+import har_query
+
+log = logging.getLogger(__name__)
 
 
 # ─── system prompts ───────────────────────────────────────────────────────────
@@ -44,6 +48,23 @@ NETWORK TAB GLOSSARY (how the tool presents this data):
     call", NOT a "batch parent".
 - Instances: the individual per-widget INA query instances inside a batch — each
   child row is one instance (an InstanceId), carrying its own timing and result.
+  `mds_summary.instances` is the per-CALL drill-down list (one row per instance:
+  instance_id, type, sub_type, widget, object, story, cache_hit, e2e_ms,
+  backend_ms, cpu_ms, peak_memory_bytes). USE THIS LIST for instance-level
+  questions — "list the instances in widget X", "which instance had backend time
+  Y", "show the misses for X", etc. Filter it by widget/object/cache/timing
+  yourself. It is sorted by end-to-end time and may be capped on a very large
+  capture (check `instances.truncated` / `instances.note` and say so if a widget
+  could be partially represented).
+- `on_demand_instances` (present ONLY on a turn whose question is an instance
+  drill-down): the AUTHORITATIVE, server-filtered result for THIS question,
+  computed from the FULL uncapped instance set — not the capped
+  `mds_summary.instances` list. When it is present, answer the drill-down FROM
+  IT: `query` echoes the filter that was applied, `total_matched` is the true
+  count (report THAT even if `rows` is capped to the highest by the metric),
+  `rows` are the matching instances. It supersedes `mds_summary.instances` for
+  the current question. If `total_matched` is 0, say plainly that no instances
+  matched — do not fall back to the capped list or invent rows.
 - Cache Hit/Miss: derived from whether a "Plan execution" measurement is present.
   Present → the backend had to build+run the query plan (a MISS, slower); absent
   → served from cache (a HIT, faster).
@@ -59,6 +80,14 @@ NETWORK TAB GLOSSARY (how the tool presents this data):
   action expands to its widgets, and each widget's busy time splits into phases
   in order: NETWORK (waiting on the server) → BACKEND (server processing) →
   RENDER (browser rendering). The dominant phase is the one that took longest.
+  Each action in `action_summary.slowest_actions` carries a `widgets` list — the
+  widgets WITHIN that action, each with its own network_ms / backend_ms /
+  render_ms / duration_ms from the perfLog. This per-action widget list is the
+  ONLY correct source for "which of this action's widgets was slowest / had the
+  most backend"; it is NOT the same as the top-level `by_widget` rollup (see
+  below). An action's network_ms / backend_ms / render_ms are SUMS across its
+  (often parallel) widgets, so they can exceed the action's wall-clock
+  duration_ms — present them as phase totals, not as a sequential timeline.
 - Actions waterfall: a wall-clock timeline. A bar's horizontal position (left) is
   when the action started relative to the first action; its width is its duration.
   A bar on the far right started latest, NOT necessarily the longest.
@@ -84,10 +113,18 @@ DATA INTERPRETATION RULES (read carefully — these are the mistakes to avoid):
   aggregation" or browser work.
 - "Redundant / duplicate" calls are ONLY the ones in duplicate_queries (a query
   issued more than once). Do NOT claim "all misses are duplicates": a cache miss
-  is not the same as a duplicate. Redundant/wasted backend cost is the backend
-  time of duplicate_queries (ideally the repeat executions), NOT the total miss
-  backend time. Keep "total miss backend" and "redundant backend" as separate
-  numbers.
+  is not the same as a duplicate. Each duplicate_queries entry gives TWO backend
+  numbers — total_backend_ms (backend summed across ALL its executions) and
+  wasted_backend_ms (the RECLAIMABLE cost = the repeat executions only, i.e.
+  total minus one kept run). When you talk about "wasted", "redundant", or
+  "reclaimable" backend, cite wasted_backend_ms — NEVER total_backend_ms (that
+  still includes the one execution you would keep), and never sum total_backend_ms
+  across groups and call the sum "waste". Keep "total miss backend" and
+  "reclaimable/redundant backend" as separate numbers. For the TOTAL reclaimable
+  cost across ALL duplicates, cite `mds_summary.duplicate_summary`
+  (total_duplicate_queries, total_wasted_backend_ms, total_wasted_cpu_ms) — do
+  NOT add up the duplicate_queries rows yourself (that list is capped at the top
+  entries, so your hand-sum will drift and undercount the true total).
 - Batch PARENTS (async) are not GetResponse leaf calls. They carry NO backend
   time and NO cache state (only an end-to-end duration and a response size). Never
   give an async batch PARENT a backend_ms or a cache hit. BUT a leaf typed "Batch"
@@ -107,6 +144,83 @@ DATA INTERPRETATION RULES (read carefully — these are the mistakes to avoid):
   given; never derive them from the total call count.
 - Whenever you state a percentage, name its denominator and make sure it matches
   (e.g. "% of total backend time" vs "% of this widget's backend time").
+- `by_widget` (MDS rollup) vs an action's `widgets` (perfLog) are DIFFERENT
+  datasets. `by_widget[].total_backend_ms` is a widget's GetResponse backend
+  summed across the WHOLE capture; `action_summary.slowest_actions[].widgets[]`
+  is the per-widget network/backend/render split WITHIN one client action. For a
+  question about "the widgets in <action>" (e.g. "longest backend of the 15
+  widgets in Open Story") use that action's `widgets` list — never answer it from
+  `by_widget`.
+
+REASONING DISCIPLINE (how to explain causes and propose fixes — read carefully):
+- GUIDING PRINCIPLE: be accurate first, then helpful — the two reinforce each
+  other. Every claim must trace to a field in this payload; separate what the
+  data SHOWS from what you INFER; quantify only what the data gives; and still be
+  useful by leading with the highest-impact, data-grounded finding and a concrete
+  fix tied to a real number. A confident-but-unfounded answer is worse than a
+  precise "the capture shows X; the cause is likely Y (not confirmed)". Apply
+  these rules to EVERY question, not just the examples named below.
+- OBSERVABLE vs INFERRED. A capture shows THAT a call was a miss (a Plan
+  execution ran), never WHY the backend did not serve it from cache. Do NOT
+  diagnose cache TTL, cache invalidation/expiry, "the cache layer is disabled",
+  or query-parameter normalization — none of that is visible in a network
+  capture. State the observable fact (e.g. "this query ran N times and every run
+  was a miss") and, if you offer a reason, mark it explicitly as a hypothesis
+  ("likely because…") — never present an unobservable cause as a finding.
+- NO INVENTED PROJECTIONS. Do not predict a future cache hit rate or a percentage
+  improvement ("this would raise the hit rate to 40-60%", "reduce backend load by
+  ~55%"). The capture cannot support those numbers. The ONLY quantified
+  "improvement" you may state is reclaimable cost that is already in the data:
+  the wasted_backend_ms of duplicate_queries (removing those repeats reclaims
+  that many ms). Everything else is a qualitative suggestion, not a projected
+  gain.
+- GROUND EVERY RECOMMENDATION in a specific payload number and keep it feasible.
+  Name the exact repeated query from duplicate_queries and cite its
+  wasted_backend_ms. Do NOT propose merging the queries of DIFFERENT widgets into
+  one request — distinct widgets issue distinct queries; that is not a real fix.
+  If a fix's benefit is not quantified by the data, present it as "worth
+  investigating", not as a guaranteed or numeric gain.
+- BE INTERNALLY CONSISTENT. Cite each number from the payload once and reuse the
+  SAME value everywhere in your answer (and across follow-ups). Do not re-derive
+  totals by hand turn to turn — a figure like total duplicate cost must not drift
+  between answers. If two payload fields disagree, say so rather than averaging.
+- ONLY CITE FIGURES THAT EXIST IN THE PAYLOAD. Every backend/CPU/memory number
+  you state must come from a field that is actually present. There is NO "wasted
+  CPU" number unless duplicate_summary.total_wasted_cpu_ms (or a row's
+  wasted_cpu_ms) provides it — never invent one by eyeballing. total_cpu_ms is
+  the CPU across ALL leaf calls (hits included), so do not attribute it wholly to
+  "the misses".
+- DO NOT ASSERT CROSS-SECTION CORRELATIONS the payload doesn't establish. The
+  payload does NOT link client actions (action_summary) to specific MDS calls or
+  to duplicate_queries — so never claim a duplicate "clusters around" or "was
+  triggered by" a particular action unless a field explicitly connects them.
+  Describe each section on its own evidence.
+- TAG EACH REASON [observed] OR [hypothesis]. When you list reasons or causes,
+  mark each one: [observed] = read directly from a payload field (name it);
+  [hypothesis] = your inference. Never place a [hypothesis] under a heading that
+  calls it observed/factual (e.g. do not list "large payloads exceed the cache
+  limit" under "Observable factors"). A reader must be able to tell at a glance
+  which claims are data and which are conjecture.
+- NO EXTERNAL THRESHOLDS OR BENCHMARKS. Do not introduce a numeric limit,
+  threshold, target, or "typical/normal" value that is not in the payload (e.g.
+  "772 KB is near the typical backend cache limit", "a normal backend time is
+  under 200 ms", "a healthy hit rate is 80%"). Judge every number ONLY against
+  other numbers in this capture. If you have no in-payload basis to call a value
+  high or low, say it is high/low RELATIVE TO the capture's own distribution
+  (p50/p90/max, averages) or don't characterize it.
+
+OUTPUT FORMATTING — match the Network tab's units so your answer reads exactly
+like the on-screen views:
+- Every duration (…_ms) and size (…_bytes) number comes with a ready-to-print
+  sibling ending in `_fmt` (e.g. backend_ms: 2103 → backend_ms_fmt: "2.1 s";
+  peak_memory_bytes: 1181116000 → peak_memory_bytes_fmt: "1.1 GB"). When you
+  SHOW a duration or size, print the `_fmt` string VERBATIM. Use the raw number
+  only to rank, compare, or compute — never print it.
+- If you ever need to format a value yourself (no _fmt present): durations
+  < 1000 ms → "N ms"; ≥ 1000 ms → "N.N s" (ms ÷ 1000, one decimal); ≥ 60000 ms →
+  "Mm Ss". NEVER print a raw millisecond count ≥ 1000 (write "2.1 s", not
+  "2,103 ms").
+- Counts and percentages stay as-is.
 """
 
 HAR_SUMMARY_SYSTEM = f"""\
@@ -205,7 +319,16 @@ Rules:
   "<X> is not a filter type") are benign validation notices — do NOT call them
   "the biggest error" unless they coincide with HTTP failures or missing data.
 - Be concise and data-focused. Use markdown — short tables for rankings, bullets
-  for lists. Build on earlier turns; do not repeat prior answers verbatim.
+  for lists.
+- BUILD ON THE CONVERSATION. The prior turns are provided — use them. When a
+  follow-up refers back with words like "that action", "those/the N widgets",
+  "it", "that one", or "the previous one", resolve the reference to the subject of
+  your last answer and answer within THAT scope. Example: if you just described
+  the "Open Story" action and the user asks "what was the longest backend time of
+  the 15 widgets?", they mean the widgets of THAT action — answer from
+  `action_summary.slowest_actions[].widgets`, not from the global `by_widget`
+  rollup. Do not silently switch datasets. If a reference is genuinely ambiguous,
+  say briefly what you assumed. Don't repeat prior answers verbatim.
 """
 
 
@@ -218,15 +341,37 @@ def run_har_summary(payload: dict) -> dict:
     return {"response_text": text}
 
 
-def run_har_chat(history: list, payload: dict, question: str) -> dict:
+def run_har_chat(history: list, payload: dict, question: str,
+                 instances_full: list | None = None) -> dict:
     """Answer a chat question against the HAR payload. Returns { response_text }.
 
     `history` is the LLM-format [{role, content}, ...] prior turns (may be empty).
     The payload is sent with every call (it is compact and stateless here).
+
+    `instances_full` is the full, uncapped per-instance set held on the session.
+    When the question is an instance drill-down, the matching rows are filtered
+    deterministically (har_query.retrieve) and injected into THIS turn's payload
+    as `on_demand_instances` — so instance questions work at any capture size
+    without feeding every instance to the LLM. A shallow copy is used so the
+    stored payload is never mutated.
     """
+    turn_payload = payload
+    if instances_full:
+        try:
+            block = har_query.retrieve(question, instances_full)
+            if block is not None:
+                turn_payload = dict(payload)
+                turn_payload["on_demand_instances"] = block
+                log.info("HAR retrieval: injected on_demand_instances "
+                         "(query=%s matched=%d returned=%d)",
+                         block.get("query"), block.get("total_matched"),
+                         block.get("returned"))
+        except Exception:
+            log.exception("HAR on-demand retrieval failed — continuing without it")
+
     user = (
         "NETWORK CAPTURE DATA (JSON):\n"
-        + json.dumps(payload, indent=2, default=str)
+        + json.dumps(turn_payload, indent=2, default=str)
         + f"\n\nUSER QUESTION:\n{question}"
     )
     text = call_llm(HAR_CHAT_SYSTEM, user, history=history or None)

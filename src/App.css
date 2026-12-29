@@ -33,3 +33,23 @@
   border-color: var(--sap-blue);
 }
 
+/* CSV / HAR type badge in the recent-files list. */
+.recent-file-badge {
+  flex-shrink: 0;
+  align-self: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  padding: 0.28rem 0.45rem;
+  border-radius: var(--radius-sm, 6px);
+  color: #fff;
+}
+.recent-file-badge--csv {
+  background: var(--sap-blue, #0a6ed1);
+}
+.recent-file-badge--har {
+  background: #6b4ea8;
+}
+
+

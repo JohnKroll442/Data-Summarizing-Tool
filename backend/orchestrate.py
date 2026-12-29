@@ -126,6 +126,13 @@ The DATA CONTEXT below may include:
 When an on-demand breakdown is present, ANSWER FROM IT with the actual numbers —
 you DO have hour-by-hour and per-entity detail there. Never claim the data is
 unavailable when a breakdown table is provided.
+
+OUTPUT UNITS — match the app's on-screen views. Duration values in the context are
+in MILLISECONDS; display them the way the views do: under 1000 ms → integer
+"N ms" (e.g. 858 ms); 1000 ms or more → seconds with ONE decimal, ms ÷ 1000
+(e.g. 2103 ms → "2.1 s", 6123 ms → "6.1 s"); 60000 ms or more → "Mm Ss". Never
+print a raw millisecond count of 1000 or more. Use the raw numbers only for
+internal math; always show the formatted value.
 """
 
 
@@ -1321,7 +1328,7 @@ def _render_phase_drill(drill: dict) -> str:
         "|---|---|---|---|",
     ]
     for a in drill["top_actions"]:
-        out.append(f"| {a['action_name']} | {a['count']:,} | {a['avg_ms']:,} ms | {a['top_user']} |")
+        out.append(f"| {a['action_name']} | {a['count']:,} | {_human_ms(a['avg_ms'])} | {a['top_user']} |")
 
     shown = sum(a["count"] for a in drill["top_actions"])
     if shown < total:
@@ -3296,20 +3303,23 @@ def _fetch_detail_rows(question: str, dataset_id: str) -> list:
 # ─── conversational fallback ──────────────────────────────────────────────────
 
 def _human_ms(value) -> str:
-    """Format a millisecond count with thousands separators, adding a rough
-    human-readable duration for large values ('1,117,569 ms (~18m 38s)')."""
+    """Format a millisecond duration the way the app's views do (formatDurationMs
+    in src/lib/format.js): < 1000 ms → 'N ms'; < 60 s → 'N.N s' (one decimal);
+    otherwise 'Mm Ss'. Keeps deterministic answers aligned with the on-screen
+    numbers (and with the HAR assistant)."""
     try:
         n = int(round(float(value)))
     except (TypeError, ValueError):
         return "—"
-    if n < 1000:
-        return f"{n:,} ms"
-    secs = n / 1000.0
-    if secs < 60:
-        return f"{n:,} ms (~{secs:.1f}s)"
-    mins = int(secs // 60)
-    rem = int(round(secs - mins * 60))
-    return f"{n:,} ms (~{mins}m {rem:02d}s)"
+    sign = "-" if n < 0 else ""
+    a = abs(n)
+    if a < 1000:
+        return f"{sign}{a} ms"
+    if a < 60000:
+        return f"{sign}{a / 1000:.1f} s"
+    total_sec = int(round(a / 1000))
+    mins, rem = divmod(total_sec, 60)
+    return f"{sign}{mins}m {rem:02d}s"
 
 
 _TS_VIOLATION_LABEL = {

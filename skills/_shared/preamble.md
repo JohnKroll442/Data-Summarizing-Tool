@@ -29,9 +29,16 @@ one-line headline summarising the key finding.
 - If you cannot answer → say so explicitly and suggest what CAN be answered.
   Never silently fall back to a full default dump when the question was specific.
 
-### 4. Format Consistency
-- Use consistent number formatting: integers for counts, 1 decimal for percentages,
-  2 decimals for seconds converted from ms.
+### 4. Format Consistency — match the app's on-screen units
+- Durations: present EVERY duration the way the views display it (the input
+  measures — action_duration, render, network, backend, offset, etc. — are in
+  milliseconds). A value under 1000 ms → integer "N ms" (e.g. 858 ms). A value of
+  1000 ms or more → seconds with ONE decimal, ms ÷ 1000 (e.g. 2103 ms → "2.1 s",
+  6123 ms → "6.1 s"). 60000 ms or more → "Mm Ss". NEVER print a raw millisecond
+  count of 1000 or more — write "2.1 s", not "2,103 ms". Use the raw millisecond
+  numbers only for internal math (sums, percentages); always SHOW the formatted
+  value.
+- Use integers for counts and 1 decimal for percentages.
 - Use the EXACT entity name casing from the input data (MHURTADO not Mhurtado).
 - Maintain the same table column order within a response.
 

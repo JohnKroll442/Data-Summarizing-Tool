@@ -7,9 +7,9 @@ import './FileUpload.css'
  * UI5 FileUploader + Button for the interaction.
  * Calls `onFilesAdded(files)` with an array of File objects when the user
  * selects or drops files. Pass `accept` (e.g. ".csv") to restrict the
- * file picker.
+ * file picker, and an optional `subtitle` to override the helper line.
  */
-function FileUpload({ onFilesAdded, accept }) {
+function FileUpload({ onFilesAdded, accept, subtitle }) {
   const handleChange = (event) => {
     const files = event.target?.files || event.detail?.files
     if (files && files.length > 0) {
@@ -17,9 +17,11 @@ function FileUpload({ onFilesAdded, accept }) {
     }
   }
 
-  const subtitle = accept === '.csv'
-    ? ''
-    : 'Supports any file type · multiple files allowed'
+  const resolvedSubtitle = subtitle != null
+    ? subtitle
+    : accept === '.csv'
+      ? ''
+      : 'Supports any file type · multiple files allowed'
 
   return (
     <FlexBox
@@ -36,7 +38,7 @@ function FileUpload({ onFilesAdded, accept }) {
           Browse or drop a file
         </Button>
       </Ui5FileUploader>
-      <Text className="file-upload-subtitle">{subtitle}</Text>
+      <Text className="file-upload-subtitle">{resolvedSubtitle}</Text>
     </FlexBox>
   )
 }

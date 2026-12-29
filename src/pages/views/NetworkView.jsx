@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { BusyIndicator, Button, MessageStrip } from '@ui5/webcomponents-react'
 import { HeaderPortal } from '../../context/HeaderSlot'
 import { useHarData } from '../../context/useHarData'
@@ -25,7 +26,8 @@ const SUB_TABS = [
  * Details pane, plus an Actions sub-tab (perfLog events + waterfall).
  */
 function NetworkView() {
-  const { status, error, isParsing, hasHar, fileName, fileSize, model, rows, perfLogEvents, setHarData, clearHar } = useHarData()
+  const { status, error, isParsing, hasHar, fileName, fileSize, model, rows, perfLogEvents, setHarData } = useHarData()
+  const navigate = useNavigate()
   const [subTab, setSubTab] = useState('mds')
   const [selected, setSelected] = useState(null)
   const [widgetSelected, setWidgetSelected] = useState(null)
@@ -103,7 +105,7 @@ function NetworkView() {
             <span className="network-filemeta">
               {formatFileSize(fileSize)} · {formatCount(leafCalls)} calls{parents ? ` · ${formatCount(parents)} batches` : ''}
             </span>
-            <Button design="Transparent" icon="upload" onClick={() => clearHar()} tooltip="Load a different HAR">
+            <Button design="Transparent" icon="upload" onClick={() => navigate('/')} tooltip="Load a different HAR (back to upload)">
               Load HAR
             </Button>
           </div>

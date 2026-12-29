@@ -19,6 +19,7 @@ import CsvValidationDialog from '../components/CsvValidationDialog'
 import { parseCsvFile, validateSchema } from '../lib/parseCsv'
 import { formatFileSize, formatRelativeTime } from '../lib/format'
 import { useCsvData } from '../context/useCsvData'
+import { useHarData } from '../context/useHarData'
 import sapLogo from '../assets/sap-logo.png'
 
 function UploadPage() {
@@ -31,6 +32,12 @@ function UploadPage() {
     setBaselineId,
     setCurrentId,
   } = useCsvData()
+  const {
+    setHarData,
+    recentHars,
+    selectRecentHar,
+    removeRecentHar,
+  } = useHarData()
 
   const [isParsing, setIsParsing] = useState(false)
   const [parseProgress, setParseProgress] = useState(0)
@@ -87,8 +94,19 @@ function UploadPage() {
 
     const lower = file.name.toLowerCase()
     const isCsv = lower.endsWith('.csv') || file.type === 'text/csv'
+    const isHar = lower.endsWith('.har') || lower.endsWith('.har.json')
+
+    // HAR → the Network section. Parse happens in HarDataContext; parsing +
+    // error states surface in NetworkView, so we navigate straight there.
+    if (isHar) {
+      setParseError('')
+      setHarData(file)
+      navigate('/summary/network')
+      return
+    }
+
     if (!isCsv) {
-      setParseError(`"${file.name}" is not a .csv file.`)
+      setParseError(`"${file.name}" is not a .csv or .har file.`)
       return
     }
 
@@ -126,6 +144,42 @@ function UploadPage() {
     }
   }
 
+  // Merged recent list: CSV (persisted with row counts) + HAR (persisted
+  // derived bundles), newest first. Clicking routes to the matching section.
+  const recentItems = [
+    ...recentFiles.map((f) => ({
+      id: f.id,
+      kind: 'csv',
+      fileName: f.fileName,
+      fileSize: f.fileSize,
+      uploadedAt: f.uploadedAt,
+      meta: `${f.rows.length.toLocaleString()} rows`,
+    })),
+    ...recentHars.map((h) => ({
+      id: h.id,
+      kind: 'har',
+      fileName: h.fileName,
+      fileSize: h.fileSize,
+      uploadedAt: h.uploadedAt,
+      meta: `${(h.callCount ?? 0).toLocaleString()} calls${h.batchCount ? ` · ${h.batchCount} batches` : ''}`,
+    })),
+  ].sort((a, b) => (b.uploadedAt ?? 0) - (a.uploadedAt ?? 0))
+
+  const openRecent = (item) => {
+    if (item.kind === 'har') {
+      selectRecentHar(item.id)
+      navigate('/summary/network')
+    } else {
+      selectRecentFile(item.id)
+      navigate('/summary/raw')
+    }
+  }
+
+  const removeRecent = (item) => {
+    if (item.kind === 'har') removeRecentHar(item.id)
+    else removeRecentFile(item.id)
+  }
+
   return (
     <>
       {/* Header */}
@@ -146,10 +200,7 @@ function UploadPage() {
           }}
         />
         <FlexBox direction="Column" alignItems="Center" style={{ gap: '0.25rem' }}>
-          <Title level="H1" wrappingType="Normal">CSV Summarizer</Title>
-          <Text style={{ fontSize: '1rem', color: 'var(--sapContent_LabelColor)' }}>
-            Upload file to summarize
-          </Text>
+          <Title level="H1" wrappingType="Normal">Data Summarizer</Title>
         </FlexBox>
       </FlexBox>
 
@@ -158,7 +209,11 @@ function UploadPage() {
         direction="Column"
         style={{ width: '100%', maxWidth: '880px', margin: '0 auto', gap: '1.25rem' }}
       >
-        <FileUpload onFilesAdded={handleFilesAdded} accept=".csv" />
+        <FileUpload
+          onFilesAdded={handleFilesAdded}
+          accept=".csv,.har"
+          subtitle="Upload a .csv (performance export) or a .har (network capture)"
+        />
 
         {isParsing && (
           <BusyIndicator
@@ -189,59 +244,63 @@ function UploadPage() {
             />
           }
         >
-          {recentFiles.length === 0 ? (
+          {recentItems.length === 0 ? (
             <FlexBox style={{ padding: '0.75rem 1rem' }}>
               <Text style={{ fontStyle: 'italic' }}>No files uploaded yet.</Text>
             </FlexBox>
           ) : (
             <List selectionMode="None" separators="Inner" className="recent-files-list" style={{ paddingBottom: '0.75rem' }}>
-              {recentFiles.map((file) => {
-                const isBaseline = compareBaselineId === file.id
-                const isCurrent = compareCurrentId === file.id
+              {recentItems.map((item) => {
+                const isBaseline = compareBaselineId === item.id
+                const isCurrent = compareCurrentId === item.id
+                // Compare is a CSV-only feature; HAR rows stay plain in compare mode.
+                const comparable = item.kind === 'csv'
                 return (
                   <ListItemCustom
-                    key={file.id}
+                    key={`${item.kind}:${item.id}`}
                     type={compareMode ? 'Inactive' : 'Active'}
-                    onClick={compareMode ? undefined : () => {
-                      selectRecentFile(file.id)
-                      navigate('/summary/raw')
-                    }}
+                    onClick={compareMode ? undefined : () => openRecent(item)}
                   >
                     <FlexBox
                       alignItems="Center"
                       style={{ width: '100%', gap: '0.5rem', padding: '0.25rem 0' }}
                     >
+                      <span className={`recent-file-badge recent-file-badge--${item.kind}`}>
+                        {item.kind.toUpperCase()}
+                      </span>
                       <FlexBox direction="Column" className="recent-file-pick">
                         <Text style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {file.fileName}
+                          {item.fileName}
                         </Text>
                         <Text style={{ fontSize: 'var(--sapFontSmallSize)', color: 'var(--sapContent_LabelColor)' }}>
-                          {formatFileSize(file.fileSize)} · {file.rows.length.toLocaleString()} rows · {formatRelativeTime(file.uploadedAt)}
+                          {formatFileSize(item.fileSize)} · {item.meta} · {formatRelativeTime(item.uploadedAt)}
                         </Text>
                       </FlexBox>
                       {compareMode ? (
-                        <FlexBox style={{ gap: '0.25rem', flexShrink: 0 }}>
-                          <Button
-                            design={isBaseline ? 'Emphasized' : 'Default'}
-                            onClick={() => pickBaseline(file.id)}
-                          >
-                            Baseline
-                          </Button>
-                          <Button
-                            design={isCurrent ? 'Emphasized' : 'Default'}
-                            onClick={() => pickCurrent(file.id)}
-                          >
-                            Current
-                          </Button>
-                        </FlexBox>
+                        comparable ? (
+                          <FlexBox style={{ gap: '0.25rem', flexShrink: 0 }}>
+                            <Button
+                              design={isBaseline ? 'Emphasized' : 'Default'}
+                              onClick={() => pickBaseline(item.id)}
+                            >
+                              Baseline
+                            </Button>
+                            <Button
+                              design={isCurrent ? 'Emphasized' : 'Default'}
+                              onClick={() => pickCurrent(item.id)}
+                            >
+                              Current
+                            </Button>
+                          </FlexBox>
+                        ) : null
                       ) : (
                         <Button
                           design="Transparent"
                           icon="decline"
-                          tooltip={`Remove ${file.fileName} from recent files`}
+                          tooltip={`Remove ${item.fileName} from recent files`}
                           onClick={(e) => {
                             e.stopPropagation()
-                            removeRecentFile(file.id)
+                            removeRecent(item)
                           }}
                         />
                       )}

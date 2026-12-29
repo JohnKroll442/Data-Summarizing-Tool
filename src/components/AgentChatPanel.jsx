@@ -88,7 +88,7 @@ const MODES = {
 let _msgSeq = 0
 const stampMsg = (msg) => ({ id: `m${++_msgSeq}`, ...msg })
 
-export default function AgentChatPanel({ mode = 'csv', buildPayload, aggRows, rows, headers, widgetRows, fileName, resetKey, isOpen, onClose }) {
+export default function AgentChatPanel({ mode = 'csv', buildPayload, buildInstances, aggRows, rows, headers, widgetRows, fileName, resetKey, isOpen, onClose }) {
   const cfg = MODES[mode] || MODES.csv
   // Identity of the current conversation context. When it changes (a new file,
   // or switching between CSV views and the Network tab) the session + history
@@ -173,9 +173,11 @@ export default function AgentChatPanel({ mode = 'csv', buildPayload, aggRows, ro
         // First question — create a session and upload the data
         const payload = buildPayload()
         // CSV mode sends agg_rows/widget_rows for on-demand backend queries;
-        // HAR mode sends only the compact payload (no row-detail store).
+        // HAR mode sends the compact payload PLUS the full uncapped instance set
+        // (instances_full) — stored on the session for server-side drill-down
+        // retrieval, filtered per question rather than fed to the LLM wholesale.
         const body = mode === 'har'
-          ? { question: q, payload }
+          ? { question: q, payload, instances_full: buildInstances?.() ?? [] }
           : { question: q, payload, agg_rows: aggRows || [], widget_rows: widgetRows || [], agent: 'auto' }
         res = await fetchWithTimeout(cfg.createUrl(), {
           method:  'POST',
@@ -214,7 +216,7 @@ export default function AgentChatPanel({ mode = 'csv', buildPayload, aggRows, ro
     } finally {
       setLoading(false)
     }
-  }, [loading, sessionId, mode, cfg, buildPayload, aggRows, widgetRows])
+  }, [loading, sessionId, mode, cfg, buildPayload, buildInstances, aggRows, widgetRows])
 
   // ── Submit from the text input ─────────────────────────────────────────────
   const handleSubmit = useCallback(async (e) => {

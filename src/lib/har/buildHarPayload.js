@@ -25,6 +25,11 @@
 
 const TOP_N = 15
 
+// Upper bound on the uncapped instance corpus sent to the backend for on-demand
+// retrieval. Far above the 200-row narration cap; only guards a pathologically
+// large capture from bloating the one-time session-create upload.
+const MAX_INSTANCES = 20000
+
 /** Flatten MDS rows to LEAF calls: batch children + non-batch flat rows.
  *  Batch PARENTS carry no cache/backend/cpu of their own (those live on the
  *  children), so they are excluded from per-call timing stats. */
@@ -118,6 +123,25 @@ function topWidget(event) {
   }
 }
 
+/** Every widget WITHIN an action, with its own client-side phase split
+ *  (network / backend / render) from the perfLog. Sorted by duration, capped so
+ *  a huge action can't bloat the payload. This is what lets a follow-up answer
+ *  "which of THIS action's widgets was slowest / had the most backend" — data
+ *  that is NOT in the global by_widget MDS rollup. */
+function actionWidgets(event, limit = 25) {
+  return (event.widgets || [])
+    .map((w) => ({
+      widget_name: w.widgetName || w.widgetId || '',
+      widget_type: w.widgetType || '',
+      duration_ms: round(w.durationMs),
+      network_ms: round(w.networkMs),
+      backend_ms: round(w.backendMs),
+      render_ms: round(w.renderingMs),
+    }))
+    .sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0))
+    .slice(0, limit)
+}
+
 /* ─── GetResponse (MDS) profiling helpers ─────────────────────────────────── */
 
 /** Group leaf calls by a key function → sorted array of rollup objects. */
@@ -188,7 +212,8 @@ function collectMessages(leaves) {
 }
 
 /** Repeated identical queries (same type/subType/widget/object) — redundant
- *  fetches that cost backend time more than once. */
+ *  fetches that cost backend time more than once. Returns the FULL sorted list
+ *  (the caller slices for display and derives the totals from all of it). */
 function duplicateQueries(leaves) {
   const map = new Map()
   for (const c of leaves) {
@@ -197,25 +222,49 @@ function duplicateQueries(leaves) {
       map.set(key, {
         type: c.type || '', sub_type: c.subType || null,
         widget: c.widget || '', story: c.storyName || '',
-        count: 0, total_backend_ms: 0, cache_misses: 0,
+        count: 0, total_backend_ms: 0, total_cpu_ms: 0, cache_misses: 0,
       })
     }
     const s = map.get(key)
     s.count += 1
     s.total_backend_ms += num(c.backendMs) ?? 0
+    s.total_cpu_ms += num(c.cpuMs) ?? 0
     if (c.cacheHit === false) s.cache_misses += 1
   }
   return [...map.values()]
     .filter((s) => s.count > 1 && (s.widget || s.type))
-    .map((s) => ({ ...s, total_backend_ms: Math.round(s.total_backend_ms) }))
-    .sort((a, b) => b.total_backend_ms - a.total_backend_ms || b.count - a.count)
-    .slice(0, TOP_N)
+    .map((s) => ({
+      ...s,
+      total_backend_ms: Math.round(s.total_backend_ms),
+      total_cpu_ms: Math.round(s.total_cpu_ms),
+      // Reclaimable cost = the REPEAT executions only (total minus one kept
+      // run). If the first result were cached/reused, the other count-1 runs are
+      // the waste. This is the number to cite for "wasted/redundant backend" —
+      // total_backend_ms still includes the one execution you'd keep.
+      wasted_backend_ms: Math.round(s.total_backend_ms * (s.count - 1) / s.count),
+      wasted_cpu_ms: Math.round(s.total_cpu_ms * (s.count - 1) / s.count),
+    }))
+    .sort((a, b) => b.wasted_backend_ms - a.wasted_backend_ms || b.count - a.count)
+}
+
+/** Precomputed totals across ALL duplicate groups (not just the top-N shown in
+ *  duplicate_queries), so the narrator cites ONE authoritative reclaimable
+ *  figure instead of hand-summing rows — which drifts and undercounts when the
+ *  list is capped. */
+function duplicateSummary(dups) {
+  return {
+    total_duplicate_queries: dups.length,
+    total_duplicate_executions: dups.reduce((n, d) => n + d.count, 0),
+    total_wasted_backend_ms: dups.reduce((n, d) => n + d.wasted_backend_ms, 0),
+    total_wasted_cpu_ms: dups.reduce((n, d) => n + d.wasted_cpu_ms, 0),
+  }
 }
 
 function buildMdsSummary(rows) {
   const leaves = leafCalls(rows)
   const parents = (rows || []).filter((r) => r.isBatchParent)
   const units = responseUnits(rows)
+  const dups = duplicateQueries(leaves)
 
   // ── cache ────────────────────────────────────────────────────────────────
   const withCache = leaves.filter((c) => c.cacheHit === true || c.cacheHit === false)
@@ -329,9 +378,51 @@ function buildMdsSummary(rows) {
     slowest_calls: slowest,
     cache_misses: cacheMisses,
     biggest_responses: biggest,
-    duplicate_queries: duplicateQueries(leaves),
+    duplicate_queries: dups.slice(0, TOP_N),
+    duplicate_summary: duplicateSummary(dups),
     response_messages: collectMessages(leaves),
     failed_calls: failed,
+    // Per-instance drill-down list (one row per INA call / InstanceId).
+    instances: buildInstances(leaves),
+  }
+}
+
+/** One leaf call → one instance row. Shared by the capped narration list
+ *  (buildInstances) and the uncapped retrieval corpus (buildHarInstances) so the
+ *  two can never drift in shape. */
+function instanceRow(c) {
+  return {
+    instance_id: c.instanceId || '',
+    type: c.type || '',
+    sub_type: c.subType || null,
+    widget: c.widget || '',
+    object: c.objectId || '',
+    story: c.storyName || '',
+    cache_hit: c.cacheHit,
+    e2e_ms: round(c.e2eMs),
+    backend_ms: round(c.backendMs),
+    cpu_ms: round(c.cpuMs),
+    peak_memory_bytes: num(c.memoryBytes),
+  }
+}
+
+/** Full per-call (per-instance) drill-down list. Each leaf call is one INA
+ *  instance (an InstanceId in the table). Unlike the top-N rollups, this lets a
+ *  question enumerate a widget's instances or find one by timing/object/cache.
+ *  Sorted by e2e so a very large capture keeps its most relevant calls; capped
+ *  to bound payload size (truncation is reported in the `note`). */
+function buildInstances(leaves, cap = 200) {
+  const sorted = [...leaves].sort((a, b) => (num(b.e2eMs) ?? 0) - (num(a.e2eMs) ?? 0))
+  const capped = sorted.slice(0, cap)
+  const truncated = leaves.length > capped.length
+  return {
+    total: leaves.length,
+    returned: capped.length,
+    truncated,
+    note: truncated
+      ? `Only the ${capped.length} slowest of ${leaves.length} instances are listed (by end-to-end time); some widgets may be partially represented.`
+      : 'Every instance in the capture is listed.',
+    rows: capped.map(instanceRow),
   }
 }
 
@@ -353,6 +444,10 @@ function buildActionSummary(perfLogEvents) {
         backend_ms: phases.backend_ms,
         render_ms: phases.render_ms,
         top_widget: topWidget(ev),
+        // Full per-widget phase breakdown for THIS action (perfLog). Lets a
+        // follow-up answer "which of this action's widgets was slowest / had the
+        // most backend" — distinct from the global by_widget MDS rollup.
+        widgets: actionWidgets(ev),
       }
     })
 
@@ -360,6 +455,74 @@ function buildActionSummary(perfLogEvents) {
     total_actions: events.length,
     slowest_actions: slowest,
   }
+}
+
+/* ─── display formatting (mirror src/lib/format.js so answers match the views) ─ */
+
+/** Milliseconds → the exact string the views show (formatDurationMs). */
+function fmtMs(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return null
+  const sign = n < 0 ? '-' : ''
+  const a = Math.abs(n)
+  if (a < 1) return `${sign}${a.toFixed(2)} ms`
+  if (a < 1000) return `${sign}${Math.round(a)} ms`
+  if (a < 60000) return `${sign}${(a / 1000).toFixed(1)} s`
+  const totalSec = Math.round(a / 1000)
+  return `${sign}${Math.floor(totalSec / 60)}m ${totalSec % 60}s`
+}
+
+/** Bytes → the exact string the views show (formatFileSize, 1024-based). */
+function fmtBytes(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return null
+  if (n < 1024) return `${n} B`
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`
+  return `${(n / 1073741824).toFixed(1)} GB`
+}
+
+/** Recursively attach a ready-to-print sibling for every *_ms / *_bytes number
+ *  (e.g. backend_ms: 2103 → backend_ms_fmt: "2.1 s"). The narrator prints the
+ *  _fmt string verbatim so durations/sizes always match the on-screen views;
+ *  the raw number stays for ranking and arithmetic. */
+function withDisplayFields(value) {
+  if (Array.isArray(value)) return value.map(withDisplayFields)
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = withDisplayFields(v)
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        if (k.endsWith('_ms')) {
+          const f = fmtMs(v)
+          if (f != null) out[`${k}_fmt`] = f
+        } else if (k.endsWith('_bytes')) {
+          const f = fmtBytes(v)
+          if (f != null) out[`${k}_fmt`] = f
+        }
+      }
+    }
+    return out
+  }
+  return value
+}
+
+/**
+ * Build the FULL, uncapped per-instance corpus for server-side on-demand
+ * retrieval. Sent once on HAR chat session create and stored on the session; the
+ * backend filters it per question and injects only the matching rows. Kept
+ * SEPARATE from the compact payload (whose `mds_summary.instances` stays capped
+ * at 200 for narration) so the LLM context stays small while drill-downs can
+ * reach every call. Rows carry `_fmt` siblings like every other payload number.
+ *
+ * @param {object}   params
+ * @param {object[]} params.rows   buildRows() output (MDS table rows)
+ * @returns {object[]} uncapped instance rows (same shape as instanceRow)
+ */
+export function buildHarInstances({ rows } = {}) {
+  const safeRows = Array.isArray(rows) ? rows : []
+  const leaves = leafCalls(safeRows)
+  // Safeguard: bound the one-time upload far above the 200 narration cap.
+  const capped = leaves.length > MAX_INSTANCES ? leaves.slice(0, MAX_INSTANCES) : leaves
+  return withDisplayFields(capped.map(instanceRow))
 }
 
 /**
@@ -376,7 +539,7 @@ export function buildHarPayload({ model, rows, perfLogEvents, fileName } = {}) {
   const safeRows = Array.isArray(rows) ? rows : []
   const safeEvents = Array.isArray(perfLogEvents) ? perfLogEvents : []
 
-  return {
+  return withDisplayFields({
     schema_version: '1.1',
     meta: {
       file_name: fileName || model?.fileName || 'unknown',
@@ -386,5 +549,5 @@ export function buildHarPayload({ model, rows, perfLogEvents, fileName } = {}) {
     },
     mds_summary: buildMdsSummary(safeRows),
     action_summary: buildActionSummary(safeEvents),
-  }
+  })
 }
