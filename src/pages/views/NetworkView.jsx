@@ -1,9 +1,7 @@
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { BusyIndicator, Button, MessageStrip } from '@ui5/webcomponents-react'
+import { useCallback, useMemo, useState } from 'react'
+import { BusyIndicator, MessageStrip } from '@ui5/webcomponents-react'
 import { HeaderPortal } from '../../context/HeaderSlot'
 import { useHarData } from '../../context/useHarData'
-import { formatFileSize, formatCount } from '../../lib/format'
 import { buildHarPayload } from '../../lib/har/buildHarPayload'
 import FileUpload from '../../components/FileUpload'
 import ActionViewSwitcher from '../../components/ActionViewSwitcher'
@@ -19,6 +17,19 @@ const SUB_TABS = [
   { key: 'widgets', label: 'Widgets' },
   { key: 'actions', label: 'Actions' },
 ]
+
+const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'
+const SUMMARY_TIMEOUT_MS = 60000
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = SUMMARY_TIMEOUT_MS) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...options, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 // Fields that carry the raw/parsed HAR bodies. They are MBs per row (a single
 // batch row serialized to ~7 MB on a 147 MB capture) and are read ONLY by the
@@ -51,20 +62,24 @@ function slimTableRow(r) {
  * Details pane, plus an Actions sub-tab (perfLog events + waterfall).
  */
 function NetworkView() {
-  const { status, error, isParsing, hasHar, fileName, fileSize, model, rows, perfLogEvents, setHarData } = useHarData()
-  const navigate = useNavigate()
+  const { status, error, isParsing, hasHar, fileName, model, rows, perfLogEvents, setHarData } = useHarData()
   const [subTab, setSubTab] = useState('mds')
   const [selected, setSelected] = useState(null)
   const [widgetSelected, setWidgetSelected] = useState(null)
   // AI summary is cached here so it persists across sub-tab switches; reset when
   // a new HAR loads (keyed on fileName below).
   const [summary, setSummary] = useState(null)
+  const [summaryLoading, setSummaryLoading] = useState(false)
+  const [summaryError, setSummaryError] = useState(null)
+  const [summaryHidden, setSummaryHidden] = useState(false)
   const [summaryFile, setSummaryFile] = useState(fileName)
 
   // New HAR loaded → drop the cached summary.
   if (summaryFile !== fileName) {
     setSummaryFile(fileName)
     setSummary(null)
+    setSummaryError(null)
+    setSummaryHidden(false)
   }
 
   // Compact JSON payload the HAR AI backend narrates. Rebuilt only when the
@@ -72,6 +87,57 @@ function NetworkView() {
   const buildPayload = useMemo(() => {
     return () => buildHarPayload({ model, rows, perfLogEvents, fileName })
   }, [model, rows, perfLogEvents, fileName])
+
+  // Generate the AI summary. Triggered by the "AI Summary" button in the MDS
+  // and Widgets filter bars; the result renders in NetworkSummaryPanel above the
+  // sub-tabs and is cached in state across sub-tab switches.
+  const generateSummary = useCallback(async () => {
+    if (summaryLoading) return
+    setSummaryLoading(true)
+    setSummaryError(null)
+    setSummaryHidden(false)
+    try {
+      const payload = buildPayload()
+      const res = await fetchWithTimeout(`${BACKEND}/api/har/summary`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setSummaryError(data.error || data.message || `Server error ${res.status}`)
+        return
+      }
+      setSummary(data)
+    } catch (err) {
+      setSummaryError(
+        err.name === 'AbortError'
+          ? 'The backend took too long to respond (over 60s). Try again.'
+          : err.message.includes('fetch')
+            ? 'Cannot reach backend — is the server running on port 5000?'
+            : err.message,
+      )
+    } finally {
+      setSummaryLoading(false)
+    }
+  }, [buildPayload, summaryLoading])
+
+  // One button drives the whole flow: with no summary yet it generates one; once
+  // a summary exists it toggles the report's visibility (hide / show again).
+  const toggleSummary = useCallback(() => {
+    if (summaryLoading) return
+    if (summary == null) {
+      generateSummary()
+      return
+    }
+    setSummaryHidden((h) => !h)
+  }, [summary, summaryLoading, generateSummary])
+
+  const summaryLabel = summaryLoading
+    ? 'Generating…'
+    : summary != null && !summaryHidden
+      ? 'Hide AI Summary'
+      : 'AI Summary'
 
   // Slim rows for the TABLES (no multi-MB body payloads) so filtering/sorting
   // re-renders are cheap. The full rows stay available via rowsById so the
@@ -130,33 +196,27 @@ function NetworkView() {
     )
   }
 
-  const parents = rows.filter((r) => r.isBatchParent).length
-  // Actual query count = flat rows + batch children (the leaf calls).
-  const leafCalls = rows.reduce((n, r) => n + (r.isBatchParent ? r.children.length : 1), 0)
-
   return (
     <>
       <HeaderPortal></HeaderPortal>
       <div className="network-view">
         <div className="network-toolbar">
           <ActionViewSwitcher views={SUB_TABS} activeView={subTab} onChange={setSubTab} ariaLabel="Network views" />
-          <div className="network-fileinfo">
-            <span className="network-filename" title={fileName}>{fileName}</span>
-            <span className="network-filemeta">
-              {formatFileSize(fileSize)} · {formatCount(leafCalls)} calls{parents ? ` · ${formatCount(parents)} batches` : ''}
-            </span>
-            <Button design="Transparent" icon="upload" onClick={() => navigate('/')} tooltip="Load a different HAR (back to upload)">
-              Load HAR
-            </Button>
-          </div>
         </div>
 
-        <NetworkSummaryPanel buildPayload={buildPayload} summary={summary} onSummary={setSummary} />
+        <NetworkSummaryPanel summary={summary} loading={summaryLoading} error={summaryError} hidden={summaryHidden} />
 
         {subTab === 'mds' ? (
           <div className={`network-split${selected ? ' is-split' : ''}`}>
             <div className="network-table-col">
-              <MdsTab rows={slimRows} selectedId={selected?.id} onSelectRow={(r) => selectFull(r, setSelected)} />
+              <MdsTab
+                rows={slimRows}
+                selectedId={selected?.id}
+                onSelectRow={(r) => selectFull(r, setSelected)}
+                onToggleSummary={toggleSummary}
+                summaryLabel={summaryLabel}
+                summaryLoading={summaryLoading}
+              />
             </div>
             {selected ? (
               <div className="network-details-col">
@@ -167,7 +227,14 @@ function NetworkView() {
         ) : subTab === 'widgets' ? (
           <div className={`network-split${widgetSelected ? ' is-split' : ''}`}>
             <div className="network-table-col">
-              <WidgetTab rows={slimRows} selectedId={widgetSelected?.id} onSelectRow={(r) => selectFull(r, setWidgetSelected)} />
+              <WidgetTab
+                rows={slimRows}
+                selectedId={widgetSelected?.id}
+                onSelectRow={(r) => selectFull(r, setWidgetSelected)}
+                onToggleSummary={toggleSummary}
+                summaryLabel={summaryLabel}
+                summaryLoading={summaryLoading}
+              />
             </div>
             {widgetSelected ? (
               <div className="network-details-col">

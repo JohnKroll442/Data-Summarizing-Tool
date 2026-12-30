@@ -63,7 +63,7 @@ function sortLeafValue(row, key) {
   return row[key]
 }
 
-function MdsTab({ rows, selectedId, onSelectRow }) {
+function MdsTab({ rows, selectedId, onSelectRow, onToggleSummary, summaryLabel, summaryLoading }) {
   const [cacheFilter, setCacheFilter] = useState([])
   const [typeFilter, setTypeFilter] = useState([])
   const [widgetFilter, setWidgetFilter] = useState([])
@@ -230,6 +230,16 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
         >
           {viewMode === 'tree' ? 'Flat view' : 'Tree view'}
         </button>
+        {onToggleSummary && (
+          <button
+            type="button"
+            className="mds-view-btn mds-ai-btn"
+            onClick={onToggleSummary}
+            disabled={summaryLoading}
+          >
+            {summaryLabel}
+          </button>
+        )}
         <span className="summary-filter-count">
           {formatCount(filteredLeaves.length)}{anyActive ? ` of ${formatCount(allLeaves.length)}` : ''} calls
         </span>

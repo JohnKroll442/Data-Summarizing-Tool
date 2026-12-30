@@ -57,7 +57,7 @@ function groupSortValue(g, key) {
 
 const NUMERIC_SORT = new Set(['calls', 'cache', 'avgE2eMs', 'maxBackendMs'])
 
-function WidgetTab({ rows, selectedId, onSelectRow }) {
+function WidgetTab({ rows, selectedId, onSelectRow, onToggleSummary, summaryLabel, summaryLoading }) {
   const [cacheFilter, setCacheFilter] = useState([])
   const [typeFilter, setTypeFilter] = useState([])
   const [objectFilter, setObjectFilter] = useState([])
@@ -281,6 +281,16 @@ function WidgetTab({ rows, selectedId, onSelectRow }) {
         <MultiFilterMenu label="Type" options={typeOptions} selected={typeFilter} onChange={setTypeFilter} />
         <MultiFilterMenu label="Object" options={objectOptions} selected={objectFilter} onChange={setObjectFilter} />
         <MultiFilterMenu label="Story" options={storyOptions} selected={storyFilter} onChange={setStoryFilter} />
+        {onToggleSummary && (
+          <button
+            type="button"
+            className="mds-view-btn mds-ai-btn"
+            onClick={onToggleSummary}
+            disabled={summaryLoading}
+          >
+            {summaryLabel}
+          </button>
+        )}
         <span className="summary-filter-count">
           {formatCount(groups.length)} widgets · {formatCount(filteredLeaves.length)} calls
         </span>

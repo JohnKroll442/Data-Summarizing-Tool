@@ -74,6 +74,23 @@
   border-color: var(--sapButton_Selected_Background, #0a6ed1);
 }
 
+/* "AI Summary" action button — shares the view-button shape but reads as an
+   action (accent outline) rather than a toggle. Used in both the MDS and
+   Widgets filter bars. */
+.mds-ai-btn {
+  border-color: var(--sap-blue, #0a6ed1);
+  color: var(--sap-blue, #0a6ed1);
+}
+
+.mds-ai-btn:hover:not(:disabled) {
+  background: var(--sap-blue-bg, rgba(10, 110, 209, 0.08));
+}
+
+.mds-ai-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .mds-tab .summary-filters {
   flex: 0 0 auto;
   margin-bottom: 0;
