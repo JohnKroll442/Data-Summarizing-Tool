@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import { AnalyticalTable } from '@ui5/webcomponents-react/AnalyticalTable'
 import { formatDurationMs, formatFileSize, formatCount } from '../../lib/format'
 import CacheBadge from './CacheBadge'
@@ -18,7 +18,7 @@ import './NetworkTable.css'
 const num = (v) => (typeof v === 'number' ? v : null)
 const dash = '—'
 
-function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange, height = '65vh', noDataText = 'No INA/MDS calls in this HAR.' }) {
+function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange, height = '65vh', noDataText = 'No INA/MDS calls in this HAR.', isTree }) {
   const selectedRef = useRef(selectedId)
   selectedRef.current = selectedId
 
@@ -108,6 +108,26 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
 
   const sortEnabled = typeof onSortChange === 'function'
 
+  // Only run react-table's (heavier) tree machinery when the view is actually a
+  // tree. The caller (view mode) decides this explicitly so paging — which can
+  // hand us a page with no batch rows — never flips the table in or out of tree
+  // mode mid-interaction. Falls back to inferring from the data if unset.
+  const treeMode = useMemo(
+    () => (isTree != null ? isTree : rows.some((r) => (r.subRows && r.subRows.length) || (r.children && r.children.length))),
+    [isTree, rows],
+  )
+
+  // Fixed visible-row count computed ONCE from the viewport. Using a fixed count
+  // (instead of visibleRowCountMode="Auto"/"AutoWithEmptyRows") is deliberate:
+  // the Auto modes measure the container and set internal state during commit,
+  // which re-renders and re-measures — a loop that fired ~7-8 back-to-back
+  // 50-85ms commits per filter change and froze the page ("page unresponsive").
+  // A fixed count renders the body once, with a scrollbar past that many rows.
+  const visibleRows = useMemo(
+    () => Math.max(10, Math.floor(((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.55) / 44)),
+    [],
+  )
+
   // Batch rows start collapsed; click the row's expand arrow to reveal children.
   const reactTableOptions = useMemo(
     () => ({
@@ -152,16 +172,19 @@ function NetworkTable({ rows, selectedId, onSelectRow, sort = null, onSortChange
       <AnalyticalTable
         columns={columns}
         data={rows}
-        isTreeTable
+        isTreeTable={treeMode}
         subRowsKey="subRows"
         sortable={sortEnabled}
-        scaleWidthMode="Smart"
+        scaleWidthMode="Default"
         reactTableOptions={reactTableOptions}
         tableHooks={tableHooks}
         onSort={handleSort}
         onRowClick={handleRowClick}
-        visibleRowCountMode="Auto"
-        minRows={1}
+        visibleRowCountMode="Fixed"
+        visibleRows={visibleRows}
+        minRows={visibleRows}
+        rowHeight={44}
+        headerRowHeight={44}
         noDataText={noDataText}
       />
     </div>
@@ -172,4 +195,4 @@ function fmtMs(ms) {
   return typeof ms === 'number' ? formatDurationMs(ms) : dash
 }
 
-export default NetworkTable
+export default memo(NetworkTable)

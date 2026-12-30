@@ -20,6 +20,31 @@ const SUB_TABS = [
   { key: 'actions', label: 'Actions' },
 ]
 
+// Fields that carry the raw/parsed HAR bodies. They are MBs per row (a single
+// batch row serialized to ~7 MB on a 147 MB capture) and are read ONLY by the
+// Details pane for the one selected row — never by the tables. Stripping them
+// from the rows handed to the AnalyticalTable turns a ~20 MB data array into a
+// few KB, which is what makes filtering re-render instantly instead of freezing.
+const HEAVY_ROW_FIELDS = ['entry', 'requestSlice', 'responseSlice']
+
+/** Copy a row with the heavy body fields removed, recursing into batch children.
+ *  Keeps every scalar display field the tables read (id, timings, cache, etc.). */
+function slimTableRow(r) {
+  const out = {}
+  for (const k in r) {
+    if (HEAVY_ROW_FIELDS.includes(k) || k === 'children' || k === 'subRows') continue
+    out[k] = r[k]
+  }
+  if (r.children) {
+    out.children = r.children.map(slimTableRow)
+    out.subRows = out.children
+  } else if (r.subRows) {
+    out.subRows = r.subRows.map(slimTableRow)
+  }
+  return out
+}
+
+
 /**
  * NetworkView — the Network tab. Blank (an uploader) until a .har is loaded;
  * then an MDS Summary table (batch rows expandable) with a click-through
@@ -47,6 +72,21 @@ function NetworkView() {
   const buildPayload = useMemo(() => {
     return () => buildHarPayload({ model, rows, perfLogEvents, fileName })
   }, [model, rows, perfLogEvents, fileName])
+
+  // Slim rows for the TABLES (no multi-MB body payloads) so filtering/sorting
+  // re-renders are cheap. The full rows stay available via rowsById so the
+  // Details pane still gets the request/response bodies for the selected row.
+  const slimRows = useMemo(() => rows.map(slimTableRow), [rows])
+  const rowsById = useMemo(() => {
+    const m = new Map()
+    for (const r of rows) {
+      m.set(r.id, r)
+      if (r.children) for (const c of r.children) m.set(c.id, c)
+    }
+    return m
+  }, [rows])
+  // Resolve a (slim) row clicked in a table back to its full row for the pane.
+  const selectFull = (slim, setter) => setter(slim ? rowsById.get(slim.id) || slim : null)
 
   const handleFiles = (files) => {
     const file = files[0]
@@ -116,7 +156,7 @@ function NetworkView() {
         {subTab === 'mds' ? (
           <div className={`network-split${selected ? ' is-split' : ''}`}>
             <div className="network-table-col">
-              <MdsTab rows={rows} selectedId={selected?.id} onSelectRow={setSelected} />
+              <MdsTab rows={slimRows} selectedId={selected?.id} onSelectRow={(r) => selectFull(r, setSelected)} />
             </div>
             {selected ? (
               <div className="network-details-col">
@@ -127,7 +167,7 @@ function NetworkView() {
         ) : subTab === 'widgets' ? (
           <div className={`network-split${widgetSelected ? ' is-split' : ''}`}>
             <div className="network-table-col">
-              <WidgetTab rows={rows} selectedId={widgetSelected?.id} onSelectRow={setWidgetSelected} />
+              <WidgetTab rows={slimRows} selectedId={widgetSelected?.id} onSelectRow={(r) => selectFull(r, setWidgetSelected)} />
             </div>
             {widgetSelected ? (
               <div className="network-details-col">

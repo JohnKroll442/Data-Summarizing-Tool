@@ -64,6 +64,13 @@ function WidgetTab({ rows, selectedId, onSelectRow }) {
   const [storyFilter, setStoryFilter] = useState([])
   const [sort, setSort] = useState({ key: 'calls', dir: 'desc' })
 
+  // Fixed visible-row count (see NetworkTable) — avoids the Auto-mode measure
+  // loop that fired a storm of 50-85ms commits per filter change.
+  const visibleRows = useMemo(
+    () => Math.max(10, Math.floor(((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.55) / 44)),
+    [],
+  )
+
   // All leaf calls (unfiltered) — drives both the filter option lists and,
   // after filtering, the grouping.
   const allLeaves = useMemo(() => flattenLeaves(rows), [rows])
@@ -291,13 +298,14 @@ function WidgetTab({ rows, selectedId, onSelectRow }) {
           isTreeTable
           subRowsKey="subRows"
           sortable
-          scaleWidthMode="Smart"
+          scaleWidthMode="Default"
           reactTableOptions={reactTableOptions}
           tableHooks={tableHooks}
           onSort={handleSort}
           onRowClick={handleRowClick}
-          visibleRowCountMode="Auto"
-          minRows={1}
+          visibleRowCountMode="Fixed"
+          visibleRows={visibleRows}
+          minRows={visibleRows}
           noDataText="No widget calls match the current filters."
         />
       </div>

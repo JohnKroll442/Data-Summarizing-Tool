@@ -4,8 +4,10 @@
 
 /* The tab is a FIXED-height flex column: the KPI strip, filter bar, and table
    share this height, with the table filling the remaining space. The definite
-   height is critical for UI5 AnalyticalTable's `visibleRowCountMode="Auto"`,
-   which ping-pongs (ResizeObserver loop) when height is unconstrained. */
+   height is critical for UI5 AnalyticalTable's `visibleRowCountMode`
+   ("AutoWithEmptyRows"), which otherwise ping-pongs (ResizeObserver loop) and
+   recomputes its body height on every filter change when height is
+   unconstrained. */
 .mds-tab {
   display: flex;
   flex-direction: column;

@@ -1,4 +1,4 @@
-import { useMemo, useState, startTransition } from 'react'
+import { useMemo, useState, useDeferredValue, startTransition } from 'react'
 import { Card, CardHeader } from '@ui5/webcomponents-react'
 import { formatDurationMs, formatCount } from '../../lib/format'
 import MultiFilterMenu from '../MultiFilterMenu'
@@ -72,7 +72,27 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
   const [duration, setDuration] = useState(null)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState(null)
-  const [viewMode, setViewMode] = useState('tree')
+  // Flat view is the default: it renders a plain (non-tree) table, which is
+  // markedly cheaper to re-render under filtering than UI5's tree table. The
+  // batch Tree view stays one click away via the toggle.
+  const [viewMode, setViewMode] = useState('flat')
+
+  // Selecting a filter option updates the control's own state URGENTLY, so the
+  // checkbox tick and the trigger pill flip instantly. The expensive work that
+  // selection triggers — re-filtering every leaf call, recomputing the KPI
+  // strip, and re-rendering the (potentially large) table — reads these
+  // DEFERRED copies instead. React keeps the current table on screen and
+  // recomputes the new one in the background rather than blocking the click, so
+  // the dropdown never janks. (Wrapping the setters in startTransition wouldn't
+  // work here: the checkbox's `checked` reads this same state, so deferring the
+  // setter would make the tick itself lag.)
+  const dCacheFilter = useDeferredValue(cacheFilter)
+  const dTypeFilter = useDeferredValue(typeFilter)
+  const dWidgetFilter = useDeferredValue(widgetFilter)
+  const dObjectFilter = useDeferredValue(objectFilter)
+  const dStoryFilter = useDeferredValue(storyFilter)
+  const dDuration = useDeferredValue(duration)
+  const dSearch = useDeferredValue(search)
 
   // All leaf calls (unfiltered) — drives filter option lists.
   const allLeaves = useMemo(() => flattenLeaves(rows), [rows])
@@ -81,30 +101,32 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
   const objectOptions = useMemo(() => uniqueSorted(allLeaves.map((l) => l.objectId)), [allLeaves])
   const storyOptions = useMemo(() => uniqueSorted(allLeaves.map((l) => l.storyName)), [allLeaves])
 
-  const needle = search.trim().toLowerCase()
+  // Deferred filter values drive filtering + the "N of M" count, so the count,
+  // KPIs, and table always agree with each other (one beat behind the pills).
+  const needle = dSearch.trim().toLowerCase()
   const anyActive =
-    cacheFilter.length > 0 ||
-    typeFilter.length > 0 ||
-    widgetFilter.length > 0 ||
-    objectFilter.length > 0 ||
-    storyFilter.length > 0 ||
-    duration != null ||
+    dCacheFilter.length > 0 ||
+    dTypeFilter.length > 0 ||
+    dWidgetFilter.length > 0 ||
+    dObjectFilter.length > 0 ||
+    dStoryFilter.length > 0 ||
+    dDuration != null ||
     needle.length > 0
 
   // Flat filtered leaves — for KPI strip (always) and flat mode table.
   const filteredLeaves = useMemo(() => {
     if (!anyActive) return allLeaves
     const f = {
-      cacheSet: new Set(cacheFilter),
-      typeSet: new Set(typeFilter),
-      widgetSet: new Set(widgetFilter),
-      objectSet: new Set(objectFilter),
-      storySet: new Set(storyFilter),
-      duration,
+      cacheSet: new Set(dCacheFilter),
+      typeSet: new Set(dTypeFilter),
+      widgetSet: new Set(dWidgetFilter),
+      objectSet: new Set(dObjectFilter),
+      storySet: new Set(dStoryFilter),
+      duration: dDuration,
       needle,
     }
     return allLeaves.filter((l) => leafMatches(l, f))
-  }, [allLeaves, anyActive, cacheFilter, typeFilter, widgetFilter, objectFilter, storyFilter, duration, needle])
+  }, [allLeaves, anyActive, dCacheFilter, dTypeFilter, dWidgetFilter, dObjectFilter, dStoryFilter, dDuration, needle])
 
   // KPIs — computed over ALL filtered leaf calls (the exact set the table shows
   // and the "N calls" label counts), so Total Calls / Hits never disagree with
@@ -117,12 +139,12 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
   const filteredRows = useMemo(() => {
     if (!anyActive) return rows
     const f = {
-      cacheSet: new Set(cacheFilter),
-      typeSet: new Set(typeFilter),
-      widgetSet: new Set(widgetFilter),
-      objectSet: new Set(objectFilter),
-      storySet: new Set(storyFilter),
-      duration,
+      cacheSet: new Set(dCacheFilter),
+      typeSet: new Set(dTypeFilter),
+      widgetSet: new Set(dWidgetFilter),
+      objectSet: new Set(dObjectFilter),
+      storySet: new Set(dStoryFilter),
+      duration: dDuration,
       needle,
     }
     const out = []
@@ -135,7 +157,7 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
       }
     }
     return out
-  }, [rows, anyActive, cacheFilter, typeFilter, widgetFilter, objectFilter, storyFilter, duration, needle])
+  }, [rows, anyActive, dCacheFilter, dTypeFilter, dWidgetFilter, dObjectFilter, dStoryFilter, dDuration, needle])
 
   const sortedRows = useMemo(() => {
     if (!sort) return filteredRows
@@ -227,6 +249,7 @@ function MdsTab({ rows, selectedId, onSelectRow }) {
           sort={sort}
           onSortChange={setSort}
           height="100%"
+          isTree={viewMode === 'tree'}
           noDataText={anyActive ? 'No calls match the current filters.' : undefined}
         />
       </div>
