@@ -23,6 +23,9 @@
  * perfLog widgets carry per-phase ms: offsetMs, renderingMs, backendMs, networkMs.
  */
 
+import { extractDimensions } from './harLayout'
+import { extractCellSizes } from './harPerformance'
+
 const TOP_N = 15
 
 // Upper bound on the uncapped instance corpus sent to the backend for on-demand
@@ -391,6 +394,28 @@ function buildMdsSummary(rows) {
  *  (buildInstances) and the uncapped retrieval corpus (buildHarInstances) so the
  *  two can never drift in shape. */
 function instanceRow(c) {
+  // "Parallel Factor" exactly as the Details pane derives it: CPU time ÷ backend
+  // time (a value > 1 means the backend used multiple cores/threads). Null when
+  // backend time is 0/absent so we never divide by zero.
+  const parallelFactor =
+    c.cpuMs != null && c.backendMs ? Math.round((c.cpuMs / c.backendMs) * 100) / 100 : null
+  // Request / response nodes for this instance, resolved exactly as the Details
+  // pane does (NetworkDetailsPane): batch children carry request/responseSlice;
+  // flat rows carry entry.req / entry.res.
+  const reqNode = c.isBatchChild ? c.requestSlice : c.entry?.req ?? null
+  const resNode = c.isBatchChild ? c.responseSlice : c.entry?.res ?? null
+  // Query dimensions (rows vs columns axes), same source as the Details pane's
+  // LAYOUT section. Names only — bounded — so "which dimensions are on the rows /
+  // columns of this instance" is answerable without the raw Analytics definition.
+  const dims = extractDimensions(reqNode)
+  const rowDims = dims.rows.map((d) => d.name).filter(Boolean).slice(0, 50)
+  const colDims = dims.columns.map((d) => d.name).filter(Boolean).slice(0, 50)
+  // Returned grid size(s) — one {rows, columns} per grid in the response, same
+  // source as the Details pane's RESPONSE "N rows × M cols". Most instances have
+  // a single grid; cap for the rare multi-grid response.
+  const grids = extractCellSizes(resNode)
+    .slice(0, 10)
+    .map((g) => ({ rows: num(g.rows), columns: num(g.columns) }))
   return {
     instance_id: c.instanceId || '',
     type: c.type || '',
@@ -403,6 +428,25 @@ function instanceRow(c) {
     backend_ms: round(c.backendMs),
     cpu_ms: round(c.cpuMs),
     peak_memory_bytes: num(c.memoryBytes),
+    parallel_factor: parallelFactor,
+    // Dimensions on the query's rows / columns axes (dimension names).
+    row_dimensions: rowDims,
+    column_dimensions: colDims,
+    // Returned data grid shape(s). `returned_rows` / `returned_cols` mirror the
+    // first (usually only) grid for single-value answers; `returned_grids` keeps
+    // the full per-grid list.
+    returned_rows: grids.length ? grids[0].rows : null,
+    returned_cols: grids.length ? grids[0].columns : null,
+    returned_grids: grids,
+    // Per-instance response messages — the SAME list the Details pane's
+    // MESSAGES section shows (info/notice/warning/error), so instance-level
+    // "what are its messages" questions can be answered. Capped and truncated to
+    // bound payload size on captures with very chatty responses.
+    messages: (c.messages || []).slice(0, 25).map((m) => ({
+      type: m.type ?? '',
+      number: m.number ?? null,
+      text: String(m.text || '').trim().slice(0, 300),
+    })),
   }
 }
 

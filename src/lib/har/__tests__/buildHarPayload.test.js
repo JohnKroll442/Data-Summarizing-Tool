@@ -230,4 +230,49 @@ describe('buildHarInstances (uncapped on-demand retrieval corpus)', () => {
     expect(buildHarInstances({})).toEqual([])
     expect(buildHarInstances()).toEqual([])
   })
+
+  it('carries query dimensions (rows/columns) and returned grid size per instance', () => {
+    const reqWithDims = {
+      Analytics: {
+        Definition: {
+          Dimensions: [
+            { Name: 'Product', Axis: 'Rows' },
+            { Name: 'Region', Axis: 'Rows' },
+            { Name: 'Measures', Axis: 'Columns' },
+          ],
+        },
+      },
+    }
+    const resWithGrid = { Grids: [{ CellArraySizes: [48, 13] }] }
+    const rows2 = [
+      {
+        isBatchParent: false,
+        type: 'Analytics',
+        subType: 'Fact Data',
+        widget: 'Chart A',
+        instanceId: 'INST-1',
+        cacheHit: false,
+        e2eMs: 900,
+        backendMs: 700,
+        entry: { req: reqWithDims, res: resWithGrid, sizeBytes: 1000, status: 200 },
+      },
+    ]
+    const [inst] = buildHarInstances({ rows: rows2 })
+    expect(inst.row_dimensions).toEqual(['Product', 'Region'])
+    expect(inst.column_dimensions).toEqual(['Measures'])
+    expect(inst.returned_rows).toBe(48)
+    expect(inst.returned_cols).toBe(13)
+    expect(inst.returned_grids).toEqual([{ rows: 48, columns: 13 }])
+  })
+
+  it('leaves dimension/grid fields empty when the request/response carry none', () => {
+    const [inst] = buildHarInstances({
+      rows: [{ isBatchParent: false, type: 'Analytics', widget: 'W', entry: { status: 200 } }],
+    })
+    expect(inst.row_dimensions).toEqual([])
+    expect(inst.column_dimensions).toEqual([])
+    expect(inst.returned_rows).toBeNull()
+    expect(inst.returned_cols).toBeNull()
+    expect(inst.returned_grids).toEqual([])
+  })
 })

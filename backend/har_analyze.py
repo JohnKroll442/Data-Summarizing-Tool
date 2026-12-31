@@ -50,12 +50,16 @@ NETWORK TAB GLOSSARY (how the tool presents this data):
   child row is one instance (an InstanceId), carrying its own timing and result.
   `mds_summary.instances` is the per-CALL drill-down list (one row per instance:
   instance_id, type, sub_type, widget, object, story, cache_hit, e2e_ms,
-  backend_ms, cpu_ms, peak_memory_bytes). USE THIS LIST for instance-level
-  questions — "list the instances in widget X", "which instance had backend time
-  Y", "show the misses for X", etc. Filter it by widget/object/cache/timing
-  yourself. It is sorted by end-to-end time and may be capped on a very large
-  capture (check `instances.truncated` / `instances.note` and say so if a widget
-  could be partially represented).
+  backend_ms, cpu_ms, peak_memory_bytes, parallel_factor, row_dimensions,
+  column_dimensions, returned_rows, returned_cols, returned_grids, messages).
+  USE THIS
+  LIST for instance-level questions — "list the instances in widget X", "which
+  instance had backend time Y", "show the misses for X", "what are instance Z's
+  messages", "what is its parallel factor", "what dimensions are on its rows /
+  columns", "how big was the grid it returned", etc. Filter it by
+  widget/object/cache/timing yourself. It is sorted by end-to-end time and may be
+  capped on a very large capture (check `instances.truncated` / `instances.note`
+  and say so if a widget could be partially represented).
 - `on_demand_instances` (present ONLY on a turn whose question is an instance
   drill-down): the AUTHORITATIVE, server-filtered result for THIS question,
   computed from the FULL uncapped instance set — not the capped
@@ -70,12 +74,36 @@ NETWORK TAB GLOSSARY (how the tool presents this data):
   → served from cache (a HIT, faster).
 - Timings (per call): e2e (end-to-end), backend ("Overall runtime"), CPU time,
   peak memory. Backend/CPU come from the response's PerformanceData.
+- parallel_factor (per instance): CPU time ÷ backend time — the "Parallel Factor"
+  shown in the Details pane. A value > 1 means the backend used multiple
+  cores/threads for the query (e.g. 9.07 ≈ 8.2 s CPU over 903 ms backend). Report
+  it as a plain ratio; it is null when backend time is 0/absent.
+- row_dimensions / column_dimensions (per instance): the dimension names placed
+  on the query's ROWS axis vs its COLUMNS axis, exactly as the Details pane's
+  LAYOUT section lists them. Use these for "what dimensions does instance X query
+  on its rows / columns". An empty list means that axis had no dimensions.
+- returned_rows / returned_cols / returned_grids (per instance): the shape of the
+  data the response returned — the Details pane's "N rows × M cols". returned_rows
+  / returned_cols are the first (usually only) grid; returned_grids is the full
+  per-grid list of {rows, columns}. Use these for "how large was the grid instance
+  X returned / how many rows did it bring back". They are null/empty when the
+  response carried no grid.
 - Response payload size: the bytes a GetResponse returned. Large payloads inflate
   network transfer and client parse time; batch children share the parent's size.
 - Redundant queries: the same query (type + widget + object) issued more than
   once — repeated backend cost the app could cache or dedupe.
-- Response messages: warnings/errors the backend returned inside the response
-  body (not HTTP errors) — e.g. "dimension not found", slow-plan notices.
+- Response messages: backend messages returned inside the response body (not HTTP
+  errors). They live in TWO places, with different scope:
+  (a) per-instance `messages` — on each instance row, EVERY message the Details
+      pane shows for that call (info / notice / warning / error), with type,
+      number, and text. USE THIS for "what are instance X's messages". An
+      instance can have messages here even when none are errors or warnings.
+  (b) top-level `response_messages` — a GROUPED aggregate of ERROR and WARNING
+      messages ONLY, across all calls (distinct text + occurrence count). It
+      deliberately omits info/notice messages, so its `distinct_count` may be 0
+      while individual instances still carry informational messages. Never say a
+      call "has no messages" based on `response_messages` alone — check the
+      instance's own `messages` list.
 - Actions (perfLog): client-side user events (Open Story, Run Script, …). Each
   action expands to its widgets, and each widget's busy time splits into phases
   in order: NETWORK (waiting on the server) → BACKEND (server processing) →

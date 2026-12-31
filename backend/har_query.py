@@ -56,6 +56,11 @@ _CALL_WORDS_RE = re.compile(
 )
 _INSTANCE_WORD_RE = re.compile(r"\binstances?\b", re.IGNORECASE)
 
+# Hyphenated id-like tokens (e.g. "9abfc233-a503-dd71-5ee1-04744f137b35"). Any
+# match is confirmed against the capture's real instance_id set before use, so
+# this only needs to be loose enough to capture the candidate token.
+_ID_TOKEN_RE = re.compile(r"[0-9A-Za-z]{4,}(?:-[0-9A-Za-z]+){2,}")
+
 
 def _to_ms(num_str, unit):
     """('50', 'ms') → 50.0 ms. Returns float or None."""
@@ -115,6 +120,18 @@ def parse_har_query(question, instances_full):
     q_lc = q.lower()
 
     spec = {}
+
+    # ── exact instance_id lookup (a UUID-like token that matches a real id) ──
+    # Works regardless of capture size / the 200-row narration cap, so
+    # "summary for instance <id>" / "its messages" target that exact call.
+    id_tokens = [t.lower() for t in _ID_TOKEN_RE.findall(q)]
+    if id_tokens:
+        token_set = set(id_tokens)
+        for r in instances_full:
+            iid = r.get("instance_id")
+            if isinstance(iid, str) and iid.lower() in token_set:
+                spec["instance_id"] = iid
+                break
 
     # ── entity filters (validated against values present in the capture) ──
     widget = _match_name(q_lc, _distinct(instances_full, "widget"))
@@ -176,7 +193,8 @@ def parse_har_query(question, instances_full):
     has_instance_word = bool(_INSTANCE_WORD_RE.search(q_lc))
     has_call_word = bool(_CALL_WORDS_RE.search(q_lc))
     is_drilldown = (
-        has_instance_word
+        "instance_id" in spec
+        or has_instance_word
         or timing_filter
         or (has_entity and (cache_filter or has_call_word))
     )
@@ -185,7 +203,7 @@ def parse_har_query(question, instances_full):
 
     # Require at least one concrete filter so we never dump the whole capture.
     concrete = any(k in spec for k in (
-        "widget", "object", "story", "type", "sub_type",
+        "instance_id", "widget", "object", "story", "type", "sub_type",
         "cache_hit", "min_ms", "max_ms", "exact_ms",
     ))
     if not concrete:
@@ -198,6 +216,7 @@ def parse_har_query(question, instances_full):
 def _describe(spec):
     """Human-readable echo of the filter spec for the injected block."""
     parts = []
+    if spec.get("instance_id"): parts.append(f"instance_id = {spec['instance_id']}")
     if spec.get("widget"):   parts.append(f"widget = {spec['widget']}")
     if spec.get("object"):   parts.append(f"object = {spec['object']}")
     if spec.get("story"):    parts.append(f"story = {spec['story']}")
@@ -230,6 +249,7 @@ def filter_instances(instances_full, spec):
     for r in instances_full:
         if not isinstance(r, dict):
             continue
+        if spec.get("instance_id") and not _eq(r, "instance_id", spec["instance_id"]): continue
         if spec.get("widget")   and not _eq(r, "widget", spec["widget"]):     continue
         if spec.get("object")   and not _eq(r, "object", spec["object"]):     continue
         if spec.get("story")    and not _eq(r, "story", spec["story"]):       continue
