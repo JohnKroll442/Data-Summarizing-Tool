@@ -275,4 +275,56 @@ describe('buildHarInstances (uncapped on-demand retrieval corpus)', () => {
     expect(inst.returned_cols).toBeNull()
     expect(inst.returned_grids).toEqual([])
   })
+
+  it('carries dynamic filters, the full measurements table, and the execution-step tree', () => {
+    const reqWithFilter = {
+      Analytics: {
+        Definition: {
+          DynamicFilter: { Selection: { FieldName: '[Region].[Level01]', Comparison: 'EQ', Low: 'EMEA' } },
+        },
+      },
+    }
+    const resWithPerf = {
+      PerformanceData: {
+        Measurements: [
+          { Description: 'Overall runtime', Time: 0.7, Calls: 1 },
+          { Description: 'Plan execution', Time: 0.5, Calls: 3 },
+        ],
+        ExecutionSteps: [{ Description: 'Root', Time: 0.7, Children: [{ Description: 'Child', Time: 0.2 }] }],
+      },
+    }
+    const [inst] = buildHarInstances({
+      rows: [
+        {
+          isBatchParent: false,
+          type: 'Analytics',
+          widget: 'Chart A',
+          instanceId: 'INST-1',
+          cacheHit: false,
+          entry: { req: reqWithFilter, res: resWithPerf, status: 200 },
+        },
+      ],
+    })
+    // Dynamic filters.
+    expect(inst.filters).toEqual([
+      { dimension: 'Region', values: [{ comparison: 'EQ', low: 'EMEA', high: null }] },
+    ])
+    // Full measurements table (time converted sec→ms, with _fmt sibling).
+    expect(inst.measurements).toHaveLength(2)
+    expect(inst.measurements[0]).toMatchObject({ description: 'Overall runtime', time_ms: 700, calls: 1 })
+    expect(inst.measurements[0].time_ms_fmt).toBe('700 ms')
+    expect(inst.measurements[1]).toMatchObject({ description: 'Plan execution', time_ms: 500, calls: 3 })
+    // Execution-step tree (nested, time in ms).
+    expect(inst.execution_steps[0]).toMatchObject({ description: 'Root', time_ms: 700 })
+    expect(inst.execution_steps[0].children[0]).toMatchObject({ description: 'Child', time_ms: 200 })
+  })
+
+  it('leaves filters/measurements/execution_steps empty when the response carries none', () => {
+    const [inst] = buildHarInstances({
+      rows: [{ isBatchParent: false, type: 'Analytics', widget: 'W', entry: { req: {}, res: {}, status: 200 } }],
+    })
+    expect(inst.filters).toEqual([])
+    expect(inst.measurements).toEqual([])
+    expect(inst.execution_steps).toEqual([])
+  })
 })

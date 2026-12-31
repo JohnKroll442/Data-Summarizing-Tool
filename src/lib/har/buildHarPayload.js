@@ -23,8 +23,8 @@
  * perfLog widgets carry per-phase ms: offsetMs, renderingMs, backendMs, networkMs.
  */
 
-import { extractDimensions } from './harLayout'
-import { extractCellSizes } from './harPerformance'
+import { extractDimensions, extractDynamicFilters } from './harLayout'
+import { extractCellSizes, extractExecutionSteps, extractMeasurements } from './harPerformance'
 
 const TOP_N = 15
 
@@ -390,6 +390,27 @@ function buildMdsSummary(rows) {
   }
 }
 
+/** Bounded copy of an execution-step tree: description + time_ms (+ nested
+ *  children), depth- and node-capped so a deep "Plan execution" tree can't bloat
+ *  the per-instance payload. HAR step times are SECONDS; emitted here as ms
+ *  (withDisplayFields adds the `_fmt` sibling at every depth). */
+function slimSteps(steps, budget = { n: 40 }, depth = 0) {
+  if (!Array.isArray(steps) || depth > 3 || budget.n <= 0) return []
+  const out = []
+  for (const s of steps) {
+    if (budget.n <= 0) break
+    budget.n -= 1
+    const node = {
+      description: s.description || '',
+      time_ms: typeof s.time === 'number' ? Math.round(s.time * 1000) : null,
+    }
+    const kids = slimSteps(s.children, budget, depth + 1)
+    if (kids.length) node.children = kids
+    out.push(node)
+  }
+  return out
+}
+
 /** One leaf call → one instance row. Shared by the capped narration list
  *  (buildInstances) and the uncapped retrieval corpus (buildHarInstances) so the
  *  two can never drift in shape. */
@@ -410,12 +431,38 @@ function instanceRow(c) {
   const dims = extractDimensions(reqNode)
   const rowDims = dims.rows.map((d) => d.name).filter(Boolean).slice(0, 50)
   const colDims = dims.columns.map((d) => d.name).filter(Boolean).slice(0, 50)
+  // Dynamic filters on the query (Details pane LAYOUT → Filters): each dimension
+  // with its selected value ranges {comparison, low, high}. Answers "what is
+  // instance X filtered on / which dimensions are filtered". Bounded.
+  const filters = extractDynamicFilters(reqNode)
+    .slice(0, 50)
+    .map((f) => ({
+      dimension: f.dimension || '',
+      values: (f.values || []).slice(0, 25).map((v) => ({
+        comparison: v.comparison ?? null,
+        low: v.low ?? null,
+        high: v.high ?? null,
+      })),
+    }))
   // Returned grid size(s) — one {rows, columns} per grid in the response, same
   // source as the Details pane's RESPONSE "N rows × M cols". Most instances have
   // a single grid; cap for the rare multi-grid response.
   const grids = extractCellSizes(resNode)
     .slice(0, 10)
     .map((g) => ({ rows: num(g.rows), columns: num(g.columns) }))
+  // Full PerformanceData measurements table (Details pane RESPONSE → Performance),
+  // beyond the three summarized above — each with its Calls count. time in ms.
+  const measurements = extractMeasurements(resNode)
+    .slice(0, 40)
+    .map((m) => ({
+      description: m.description || '',
+      time_ms: m.time != null ? Math.round(m.time * 1000) : null,
+      value: m.value,
+      calls: m.calls,
+    }))
+  // Hierarchical execution-step timing tree (RESPONSE → Performance → Execution
+  // Steps), bounded. Answers "which step was slowest / what steps ran".
+  const executionSteps = slimSteps(extractExecutionSteps(resNode))
   return {
     instance_id: c.instanceId || '',
     type: c.type || '',
@@ -432,12 +479,18 @@ function instanceRow(c) {
     // Dimensions on the query's rows / columns axes (dimension names).
     row_dimensions: rowDims,
     column_dimensions: colDims,
+    // Dynamic filters applied to the query (dimension + selected value ranges).
+    filters,
     // Returned data grid shape(s). `returned_rows` / `returned_cols` mirror the
     // first (usually only) grid for single-value answers; `returned_grids` keeps
     // the full per-grid list.
     returned_rows: grids.length ? grids[0].rows : null,
     returned_cols: grids.length ? grids[0].columns : null,
     returned_grids: grids,
+    // Full measurements table (each {description, time_ms, value, calls}).
+    measurements,
+    // Bounded execution-step timing tree (each {description, time_ms, children?}).
+    execution_steps: executionSteps,
     // Per-instance response messages — the SAME list the Details pane's
     // MESSAGES section shows (info/notice/warning/error), so instance-level
     // "what are its messages" questions can be answered. Capped and truncated to

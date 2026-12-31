@@ -40,6 +40,31 @@ _METRIC_KEYWORDS = (
     ("e2e_ms",     ("e2e", "end-to-end", "end to end", "total time", "duration", "elapsed")),
 )
 
+# Metrics a ranking ("top N by X") can sort on. Superset of the timing metrics
+# above plus peak memory, which is a byte count (not a timing) so it only ever
+# participates in ranking, never in the ms-based bound/exact filters.
+_RANK_METRIC_KEYWORDS = (
+    ("peak_memory_bytes", ("memory", "peak memory", "ram", "memory usage")),
+    ("backend_ms",        ("backend", "overall runtime", "server time")),
+    ("cpu_ms",            ("cpu",)),
+    ("e2e_ms",            ("e2e", "end-to-end", "end to end", "total time", "duration",
+                           "elapsed", "slowest", "longest", "fastest", "shortest")),
+)
+
+# Superlative / ranking intent. Descending words (top/most/highest/…) ask for the
+# largest by the chosen metric; ascending words (bottom/least/lowest/…) the
+# smallest. Either one, paired with an instance/call word or a recognized entity,
+# makes the question a RANKED drill-down (sort server-side, return the real top N
+# — the LLM must never rank dozens of instances by eye).
+_RANK_DESC_RE = re.compile(
+    r"\b(top|highest|most|largest|biggest|greatest|slowest|longest|worst|heaviest)\b", re.IGNORECASE)
+_RANK_ASC_RE = re.compile(
+    r"\b(bottom|lowest|least|smallest|fastest|shortest|lightest)\b", re.IGNORECASE)
+_RANK_N_RE = re.compile(
+    r"\b(?:top|bottom|first|last|highest|lowest)\s+(\d{1,3})\b", re.IGNORECASE)
+_RANK_N_ALT_RE = re.compile(
+    r"\b(\d{1,3})\s+(?:instances?|calls?|queries|query|rows?|requests?)\b", re.IGNORECASE)
+
 # "backend time of 50 ms", "= 50ms", "exactly 2 s", "around 500 ms", "~1s",
 # "equals 50 ms", "is 50 ms" → an exact/approx target on the chosen metric.
 _DUR_EXACT_RE = re.compile(
@@ -101,6 +126,27 @@ def _pick_metric(question_lc):
         if any(k in question_lc for k in keywords):
             return field
     return "e2e_ms"
+
+
+def _pick_rank_metric(question_lc):
+    """Which field a ranking ('top N by X') sorts on. Defaults to end-to-end."""
+    for field, keywords in _RANK_METRIC_KEYWORDS:
+        if any(k in question_lc for k in keywords):
+            return field
+    return "e2e_ms"
+
+
+def _rank_n(question, default=10):
+    """The N in 'top N' / 'N instances', clamped to 1..50, else `default`."""
+    m = _RANK_N_RE.search(question) or _RANK_N_ALT_RE.search(question)
+    if m:
+        try:
+            n = int(m.group(1))
+            if n > 0:
+                return min(n, 50)
+        except ValueError:
+            pass
+    return default
 
 
 def parse_har_query(question, instances_full):
@@ -192,19 +238,40 @@ def parse_har_query(question, instances_full):
     has_entity = bool(widget or obj or story)
     has_instance_word = bool(_INSTANCE_WORD_RE.search(q_lc))
     has_call_word = bool(_CALL_WORDS_RE.search(q_lc))
+
+    # ── ranking / superlative ("top 5 by memory", "which call used the most CPU") ──
+    # A ranking must enumerate individual calls, so it only applies alongside an
+    # instance/call word or a recognized entity (this keeps aggregate "top
+    # widgets" / "top stories" questions on the rollups). When it applies we sort
+    # the FULL instance set server-side and return the real top N, so the model
+    # never has to rank dozens of numbers by eye (which it does unreliably).
+    rank_desc = bool(_RANK_DESC_RE.search(q_lc))
+    rank_asc = bool(_RANK_ASC_RE.search(q_lc))
+    ranking = (rank_desc or rank_asc) and (has_instance_word or has_call_word or has_entity)
+    if ranking:
+        spec["rank"] = True
+        spec["order_desc"] = not rank_asc  # ascending words → smallest first
+        spec["limit"] = _rank_n(q)
+        # The ranking metric drives the sort, unless a timing bound already chose
+        # one (a bound is the more specific signal).
+        if not timing_filter:
+            spec["metric"] = _pick_rank_metric(q_lc)
+
     is_drilldown = (
         "instance_id" in spec
         or has_instance_word
         or timing_filter
+        or ranking
         or (has_entity and (cache_filter or has_call_word))
     )
     if not is_drilldown:
         return None
 
-    # Require at least one concrete filter so we never dump the whole capture.
+    # Require at least one concrete filter/ranking so we never dump the whole
+    # capture unordered.
     concrete = any(k in spec for k in (
         "instance_id", "widget", "object", "story", "type", "sub_type",
-        "cache_hit", "min_ms", "max_ms", "exact_ms",
+        "cache_hit", "min_ms", "max_ms", "exact_ms", "rank",
     ))
     if not concrete:
         return None
@@ -231,15 +298,20 @@ def _describe(spec):
         parts.append(f"{metric} ≥ {int(spec['min_ms'])} ms")
     if "max_ms" in spec:
         parts.append(f"{metric} ≤ {int(spec['max_ms'])} ms")
+    if spec.get("rank"):
+        order_word = "bottom" if spec.get("order_desc") is False else "top"
+        parts.append(f"{order_word} {spec.get('limit', 10)} by {metric}")
     return "; ".join(parts) if parts else "all instances"
 
 
 def filter_instances(instances_full, spec):
     """Apply a spec (AND over all present filters). Returns matched rows sorted
-    by the spec's metric (or e2e) descending."""
+    by the spec's metric (or e2e) — descending by default, ascending when the
+    ranking asked for the smallest. Missing metric values sort to the bottom."""
     if not spec or not isinstance(instances_full, list):
         return []
     metric = spec.get("metric", "e2e_ms")
+    reverse = spec.get("order_desc", True)
 
     def _eq(row, field, want):
         v = row.get(field)
@@ -267,8 +339,14 @@ def filter_instances(instances_full, spec):
                 continue
         out.append(r)
 
-    out.sort(key=lambda r: r.get(metric) if isinstance(r.get(metric), (int, float)) else -1,
-             reverse=True)
+    def _sort_key(r):
+        v = r.get(metric)
+        if isinstance(v, (int, float)):
+            return v
+        # Unknown metric value always sorts last, in either direction.
+        return float("-inf") if reverse else float("inf")
+
+    out.sort(key=_sort_key, reverse=reverse)
     return out
 
 
@@ -286,19 +364,23 @@ def retrieve(question, instances_full, cap=50):
     spec = parse_har_query(question, instances_full)
     if not spec:
         return None
+    # A ranking ("top N") caps the returned rows to N; otherwise the default cap.
+    effective_cap = spec.get("limit", cap)
     matched = filter_instances(instances_full, spec)
-    returned = matched[:cap]
+    returned = matched[:effective_cap]
     truncated = len(matched) > len(returned)
+    metric = spec.get("metric", "e2e_ms")
+    order_word = "lowest" if spec.get("order_desc") is False else "highest"
     if not matched:
         note = f"No instances in the capture matched this filter ({spec['describe']})."
     elif truncated:
-        note = (f"{len(matched)} instances matched; the {len(returned)} highest by "
-                f"{spec.get('metric', 'e2e_ms')} are listed.")
+        note = (f"{len(matched)} instances matched; the {len(returned)} {order_word} by "
+                f"{metric} are listed (already sorted — rank them in this order).")
     else:
         note = f"All {len(matched)} matching instances are listed."
     return {
         "query": spec["describe"],
-        "metric": spec.get("metric", "e2e_ms"),
+        "metric": metric,
         "total_matched": len(matched),
         "returned": len(returned),
         "truncated": truncated,

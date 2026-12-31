@@ -51,12 +51,14 @@ NETWORK TAB GLOSSARY (how the tool presents this data):
   `mds_summary.instances` is the per-CALL drill-down list (one row per instance:
   instance_id, type, sub_type, widget, object, story, cache_hit, e2e_ms,
   backend_ms, cpu_ms, peak_memory_bytes, parallel_factor, row_dimensions,
-  column_dimensions, returned_rows, returned_cols, returned_grids, messages).
+  column_dimensions, filters, returned_rows, returned_cols, returned_grids,
+  measurements, execution_steps, messages).
   USE THIS
   LIST for instance-level questions — "list the instances in widget X", "which
   instance had backend time Y", "show the misses for X", "what are instance Z's
   messages", "what is its parallel factor", "what dimensions are on its rows /
-  columns", "how big was the grid it returned", etc. Filter it by
+  columns", "what is it filtered on", "how big was the grid it returned", "what
+  were its execution steps / which step was slowest", etc. Filter it by
   widget/object/cache/timing yourself. It is sorted by end-to-end time and may be
   capped on a very large capture (check `instances.truncated` / `instances.note`
   and say so if a widget could be partially represented).
@@ -88,6 +90,26 @@ NETWORK TAB GLOSSARY (how the tool presents this data):
   per-grid list of {rows, columns}. Use these for "how large was the grid instance
   X returned / how many rows did it bring back". They are null/empty when the
   response carried no grid.
+- filters (per instance): the dynamic filters applied to the query — the Details
+  pane's LAYOUT → Filters. Each is {dimension, values:[{comparison, low, high}]}:
+  the dimension being filtered and its selected value range(s). Use for "what is
+  instance X filtered on / which dimensions are filtered". Empty list = no dynamic
+  filter on the query.
+- measurements (per instance): the FULL PerformanceData measurements table shown
+  in the Details pane's RESPONSE → Performance sub-tab — one row per measurement
+  {description, time_ms, value, calls}. This is a SUPERSET of backend_ms / cpu_ms /
+  peak_memory_bytes (those three are the headline measures pulled out). Use for
+  "how many calls did measurement Z make", "what measurements does instance X
+  have", or any non-headline measure. `value` is a raw number whose unit depends
+  on the measurement (bytes for "Peak memory usage estimate", a plain count
+  otherwise); `time_ms` already carries its `_fmt` string.
+- execution_steps (per instance): the hierarchical execution-step timing tree from
+  the response (Details pane RESPONSE → Performance → Execution Steps). Each node
+  is {description, time_ms, children?}; children nest sub-steps. Bounded (depth-
+  and node-capped) so a very deep "Plan execution" tree stays small — if a node
+  has no `children` key it may still have had sub-steps that were trimmed. Use for
+  "what were the execution steps for instance X", "which step took longest". Empty
+  list = the response carried no ExecutionSteps (common on cache hits).
 - Response payload size: the bytes a GetResponse returned. Large payloads inflate
   network transfer and client parse time; batch children share the parent's size.
 - Redundant queries: the same query (type + widget + object) issued more than
